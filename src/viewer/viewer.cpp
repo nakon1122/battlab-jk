@@ -25,11 +25,11 @@
 #include <string>
 
 #ifdef BATTLAB_ES3C40
-#define BATTLAB_FW "2.11.0-cloudscreen-es3c40"
+#define BATTLAB_FW "2.11.1-cloudscreen-es3c40"
 #define VIEWER_OTA_KEY "cloudscreen_es3c40"
 #define VIEWER_CHIP "ESP32-S3"
 #else
-#define BATTLAB_FW "2.11.0-cloudscreen"
+#define BATTLAB_FW "2.11.1-cloudscreen"
 #define VIEWER_OTA_KEY "cloudscreen"
 #define VIEWER_CHIP "ESP32"
 #endif
@@ -805,7 +805,7 @@ static void netTask(void *) {
     String body = String("{\"p_token\":\"") + token + "\",\"p_pair\":\"" + pairCode + "\",\"p_focus\":" +
                   (fid.length() == 36 ? "\"" + fid + "\"" : String("null")) + ",\"p_fast\":" +
                   (fast ? "true" : "false") + ",\"p_fw\":\"" BATTLAB_FW "|m" + fmt(dataBytes / 1048576.f, 1) +
-                  (ecoPending ? String("|e") + int(dcfg.eco) : String("")) + "\"}"; // fw|m<MB today>|e<eco set here>
+                  (ecoPending ? String("|e") + int(dcfg.eco) : String("")) + "|h" + hwMac() + "\"}"; // fw|m<MB today>|e<eco set here>|h<hardware id: one screen = one account>
     bool ecoSent = ecoPending;
     int code;
     String r = post("viewer_sync", body, code);
