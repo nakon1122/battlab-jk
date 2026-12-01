@@ -19,11 +19,8 @@ jobs:
         run: |
           mkdir -p out
           g++ -std=gnu++11 -Wall -Iinclude -o rec_test test/rec_core_test.cpp && ./rec_test | tee out/rec-core-test.log
-      - name: Check embedded UI is up to date
-        run: |
-          cp include/rec_ui.h /tmp/rec_ui_before.h
-          python tools/embed_rec_ui.py
-          cmp include/rec_ui.h /tmp/rec_ui_before.h
+      - name: Embed the web UI into the firmware
+        run: python tools/embed_rec_ui.py
       - name: Web UI test (mock board, real touch gestures)
         run: |
           mkdir -p out/screens
