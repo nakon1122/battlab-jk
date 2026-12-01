@@ -241,7 +241,9 @@ void hIcon() {
 }
 void hNotFound() {
   String h = W->hostHeader();
-  if (h != "192.168.4.1" && h != "192.168.4.1:80" && h.length() && !h.endsWith(".local")) { hPortal(); return; }
+  String lan = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("-");
+  bool mine = h == "192.168.4.1" || h == "192.168.4.1:80" || h == lan || h == lan + ":80";
+  if (!mine && h.length()) { hPortal(); return; } // any other name (captive-portal probes) -> welcome page
   sendErr(404, "not found");
 }
 
