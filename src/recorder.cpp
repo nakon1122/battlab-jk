@@ -432,8 +432,12 @@ void hCsv() {
   rec::Header h;
   if (f->read(&h, sizeof h) != sizeof h || !rec::headerOk(h)) { delete f; sendErr(500, "bad file"); return; }
   uint32_t total = rec::countFromSize(h, uint64_t(f->size()));
-  char fn[48];
-  snprintf(fn, sizeof fn, "attachment; filename=\"battlab_session_%u.csv\"", unsigned(id));
+  char fn[64], ts[24];
+  if (h.startEpoch) {
+    rec::fmtTime(ts, sizeof ts, h.startEpoch); // "YYYY-MM-DD HH:MM:SS" (Thai time)
+    ts[10] = '_'; ts[13] = '-'; ts[16] = 0;    // -> YYYY-MM-DD_HH-MM
+    snprintf(fn, sizeof fn, "attachment; filename=\"battlab_%s.csv\"", ts);
+  } else snprintf(fn, sizeof fn, "attachment; filename=\"battlab_session_%u.csv\"", unsigned(id));
   W->setContentLength(CONTENT_LENGTH_UNKNOWN);
   W->sendHeader("Content-Disposition", fn);
   W->sendHeader("Cache-Control", "no-store");

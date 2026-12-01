@@ -23,6 +23,9 @@ async def main():
             ok('ต่อแล้ว' in await pg.inner_text('#bmsChip'), 'chip shows BMS connected')
             ok('พร้อมบันทึก' in await pg.inner_text('#p-live'), 'idle overview ready')
             ok(await pg.evaluate('!document.querySelector("#start").disabled'), 'START enabled with live BMS')
+            await pg.wait_for_timeout(1500)
+            await pg.evaluate('document.querySelector("#lastCard").dataset.t="x"'); await pg.wait_for_timeout(3000)
+            ok(await pg.evaluate('!!document.querySelector("#lastCard")&&document.querySelector("#lastCard").dataset.t=="x"'), 'last-session card does not refresh/flicker')
             await shot('01_overview_idle')
             # time sync reached the board
             await pg.wait_for_timeout(1500); ok(await pg.evaluate('ST.t>0'), 'phone clock was sent to the board')
@@ -101,7 +104,7 @@ async def main():
             await pg.click('#zp button[data-s="60"]'); await pg.wait_for_timeout(300); await shot('07_graph_zoom')
             # ---- cells
             await pg.click('#nav button[data-p="cells"]'); await pg.wait_for_timeout(500)
-            ok(await pg.evaluate('document.querySelectorAll("#cellLive .cd").length>=2'), 'cells live view')
+            ok(await pg.evaluate('document.querySelectorAll("#cellLive .nm").length')>=23, 'one box per cell with its voltage')
             hm = await pg.evaluate('(()=>{const c=document.querySelector("#hm"),x=c.getContext("2d");const d=x.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>0)n++;return n})()')
             ok(hm > 5000, 'heatmap drawn (%d px)' % hm)
             await shot('09_cells')
@@ -109,7 +112,10 @@ async def main():
             await pg.click('#nav button[data-p="hist"]'); await pg.wait_for_timeout(800)
             await pg.click('#hl [data-id="2"]'); await pg.wait_for_timeout(400)
             await pg.fill('#rn', 'ชื่อใหม่ทดสอบ'); await pg.click('#rnb'); await pg.wait_for_timeout(400)
-            ok('ชื่อใหม่ทดสอบ' in await pg.inner_text('#sname'), 'rename works')
+            await pg.click('#nav button[data-p="hist"]'); await pg.wait_for_timeout(900)
+            ok('ชื่อใหม่ทดสอบ' in await pg.inner_text('#hl'), 'extra name shown under the date title')
+            print('HL',(await pg.inner_text('#hl'))[:300]); ok('2568' in await pg.inner_text('#hl'), 'session titles are start date/time')
+            await pg.click('#hl [data-id="2"]'); await pg.wait_for_timeout(400)
             await pg.click('#sdel'); await pg.wait_for_timeout(300); await pg.click('#askYes'); await pg.wait_for_timeout(800)
             ok(await pg.evaluate('document.querySelectorAll("#hl [data-id]").length') == 2, 'delete works')
             # ---- BMS settings

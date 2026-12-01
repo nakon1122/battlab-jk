@@ -193,8 +193,16 @@ function renderLive(){
  var gc=$('#goConn');if(gc)gc.onclick=function(){bmsTab='conn';go('bms')};
  Array.prototype.forEach.call(el.querySelectorAll('.rt'),function(b){b.onclick=function(){selRate=+b.dataset.r;api('/api/rec/cfg',{rate:selRate});renderLive()}});
  $('#start').onclick=doStart;
- api('/api/rec/list').then(function(r){if(!r.ok||!$('#lastS'))return;var s=(r.j.sessions||[])[0];if(!s)return;$('#lastS').innerHTML='<div class="cd" style="cursor:pointer" id="lastCard"><div class="row"><span class="lb">Session ล่าสุด</span><span class="sm">'+when(s.t)+'</span></div><div class="row" style="margin-top:8px"><b>'+esc(s.name||'Session '+s.id)+'</b><span class="nm" style="color:#FFC61A">'+dur(s.dur)+'</span></div><span class="sm">'+sgn(s.ah)+' Ah · '+((Math.abs(s.wh))/1000).toFixed(2)+' kWh · '+kb(s.size)+'</span></div>';$('#lastCard').onclick=function(){openSum(s.id)}});
+ drawLastS();if(!lastS.t||Date.now()-lastS.t>30000)api('/api/rec/list').then(function(r){if(!r.ok)return;lastS={t:Date.now(),s:(r.j.sessions||[])[0]||null};drawLastS()});
 }
+var lastS={t:0,s:null};
+function sessTitle(s){return s.t>1700000000?fullName(s.t):(isAuto(s.name)?'Session '+s.id:s.name)}
+function isAuto(n){return !n||/^Session( |$)/.test(n)}
+function fullName(ep){var d=new Date(ep*1000);return d.getDate()+' '+MON[d.getMonth()]+' '+(d.getFullYear()+543)+' · '+pad(d.getHours())+':'+pad(d.getMinutes())}
+function sessSub(s){return isAuto(s.name)?'':s.name}
+function drawLastS(){var el=$('#lastS'),s=lastS.s;if(!el)return;if(!s){el.innerHTML='';return}
+ var html='<div class="cd" style="cursor:pointer" id="lastCard"><div class="row"><span class="lb">Session ล่าสุด</span><span class="nm" style="color:#FFC61A">'+dur(s.dur)+'</span></div><div style="margin-top:8px"><b style="font-size:16px">'+esc(sessTitle(s))+'</b>'+(sessSub(s)?'<div class="sm" style="margin-top:2px">'+esc(sessSub(s))+'</div>':'')+'</div><span class="sm">'+sgn(s.ah)+' Ah · '+(Math.abs(s.wh)/1000).toFixed(2)+' kWh · '+kb(s.size)+'</span></div>';
+ if(el.dataset.h!==html){el.innerHTML=html;el.dataset.h=html;$('#lastCard').onclick=function(){openSum(s.id)}}}
 function sgn(x){return(x>0?'':x<0?'+':'')+(x>0?x:-x).toFixed(1)}
 function updIdleNums(){
  var n=$('#idleNums');if(!n||!ST)return;
@@ -207,7 +215,7 @@ function doStart(){
  var nm=($('#sn')||{}).value||'';
  api('/api/rec/start',{name:nm.trim(),rate:selRate||1000}).then(function(r){
   busy=false;
-  if(r.ok){nameDraft=null;LIVE=[];toast('เริ่มบันทึกแล้ว');poll.now()}
+  if(r.ok){nameDraft=null;lastS.t=0;LIVE=[];toast('เริ่มบันทึกแล้ว');poll.now()}
   else toast(errTxt(r.j),4500);
  }).catch(function(){busy=false;toast('ติดต่อบอร์ดไม่ได้')});
 }
@@ -227,7 +235,7 @@ function renderRec(el){
  el.innerHTML='<div id="recDyn" style="display:flex;flex-direction:column;gap:12px"></div>'+h;el.dataset.mode='rec';
 
  $('#mark').onclick=function(){api('/api/rec/mark',{}).then(function(r){toast(r.ok?'ปักหมุดที่จุดถัดไปแล้ว':errTxt(r.j))})};
- $('#stop').onclick=function(){ask('หยุดการบันทึก?',function(){api('/api/rec/stop',{}).then(function(){toast('หยุดบันทึกแล้ว');LIVE=[];poll.now()})});};
+ $('#stop').onclick=function(){ask('หยุดการบันทึก?',function(){api('/api/rec/stop',{}).then(function(){toast('หยุดบันทึกแล้ว');lastS.t=0;LIVE=[];poll.now()})});};
  $('#seeG').onclick=function(){gWant=ST.id;go('graph')};
  }
  var h='';
@@ -287,7 +295,7 @@ function loadSession(id){
   gId=id;CH.forEach(function(c){calcRange(c,0)});
   $('#gbody').style.display='flex';
   mountGraph(cnt>0?cnt:1);
-  $('#gsrc').textContent=(ST&&ST.rec&&ST.id===id?'สด · ':'')+(h.name||'Session '+id);
+  $('#gsrc').textContent=(ST&&ST.rec&&ST.id===id?'สด · ':'')+sessTitle({t:h.startEpoch,name:h.name,id:id});
   upd();
  }).catch(function(e){gLoading=false;$('#gsrc').textContent='โหลดไม่สำเร็จ';toast('โหลดข้อมูลไม่สำเร็จ ลองใหม่')});
 }
@@ -500,13 +508,19 @@ function renderCells(){
 function renderCellsLive(){
  var el=$('#cellLive');if(!el)return;
  if(!ST||!ST.cells||!ST.cells.length){el.innerHTML='<div class="cd sm">ยังไม่มีข้อมูลเซลล์ — ต้องต่อ BMS ก่อน</div>';return}
- var c=ST.cells.map(function(v){return v/1000}),mn=Math.min.apply(null,c),mx=Math.max.apply(null,c),mean=c.reduce(function(a,b){return a+b},0)/c.length;
- $('#cn').textContent=c.length+'S'+(ST.model?' · '+ST.model.slice(0,14):'');
- var lo=Math.min(mn,mean-.004),hiv=Math.max(mx,mean+.004),rg=Math.max(.012,hiv-lo);
- var ci=c.indexOf(mn),cj=c.indexOf(mx),n=c.length;
- el.innerHTML='<div class="cd g3" style="text-align:center"><div><div class="lb">ต่ำสุด</div><div class="nm" style="font-size:19px;color:#3DD6F5">'+mn.toFixed(3)+'</div><div class="sm" style="font-size:11px">เซลล์ '+(ci+1)+'</div></div><div><div class="lb">ส่วนต่าง Δ</div><div class="nm" style="font-size:19px;color:#4ADE80">'+Math.round((mx-mn)*1000)+'</div><div class="sm" style="font-size:11px">mV</div></div><div><div class="lb">สูงสุด</div><div class="nm" style="font-size:19px;color:#FF8A4C">'+mx.toFixed(3)+'</div><div class="sm" style="font-size:11px">เซลล์ '+(cj+1)+'</div></div></div>'+
- '<div class="cd" style="margin-top:12px"><div class="lb">แรงดันรายเซลล์ (V)</div><div style="display:grid;grid-template-columns:repeat('+n+',1fr);gap:'+(n>16?2:3)+'px;height:150px;margin-top:14px">'+c.map(function(v,i){return'<div style="display:flex;flex-direction:column;justify-content:flex-end;align-items:center"><div style="width:100%;height:'+(14+(v-lo)/rg*86).toFixed(0)+'%;background:'+(i===ci?'#3DD6F5':i===cj?'#FF8A4C':'#5B6779')+';border-radius:3px 3px 0 0"></div></div>'}).join('')+'</div><div style="display:grid;grid-template-columns:repeat('+n+',1fr);gap:'+(n>16?2:3)+'px;margin-top:5px;font-size:'+(n>20?8:9)+'px;color:#9AA6B5;text-align:center">'+c.map(function(_,i){return'<span>'+(i+1)+'</span>'}).join('')+'</div></div>'+
- '<div class="cd" style="margin-top:12px"><div class="row"><span style="font-size:14px">ค่าเฉลี่ยเซลล์</span><b class="nm">'+mean.toFixed(3)+' V</b></div><div class="row" style="margin-top:6px"><span style="font-size:14px">ผลรวมแพ็ก</span><b class="nm">'+c.reduce(function(a,b){return a+b},0).toFixed(2)+' V</b></div></div>';
+ var c=ST.cells.map(function(v){return v/1000}),n=c.length,mn=Math.min.apply(null,c),mx=Math.max.apply(null,c),sum=c.reduce(function(a,b){return a+b},0),mean=sum/n;
+ var ci=c.indexOf(mn),cj=c.indexOf(mx),d=Math.round((mx-mn)*1000);
+ $('#cn').textContent=n+' เซลล์'+(ST.model?' · '+ST.model.slice(0,14):'');
+ var dc=d<=10?'#4ADE80':d<=30?'#FFC61A':'#FF6B6B';
+ var h='<div class="cd g3" style="text-align:center"><div><div class="lb">ต่ำสุด</div><div class="nm" style="font-size:20px;color:#3DD6F5">'+mn.toFixed(3)+'</div><div class="sm">เซลล์ '+(ci+1)+'</div></div><div><div class="lb">ต่างกัน</div><div class="nm" style="font-size:20px;color:'+dc+'">'+d+'</div><div class="sm">mV</div></div><div><div class="lb">สูงสุด</div><div class="nm" style="font-size:20px;color:#FF8A4C">'+mx.toFixed(3)+'</div><div class="sm">เซลล์ '+(cj+1)+'</div></div></div>';
+ h+='<div class="row sm" style="padding:0 4px"><span>เฉลี่ย <b style="color:#F2F4F7">'+mean.toFixed(3)+' V</b></span><span>รวม <b style="color:#F2F4F7">'+sum.toFixed(2)+' V</b></span></div>';
+ h+='<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">'+c.map(function(v,i){
+  var dv=Math.round((v-mean)*1000),lo=i===ci,hi=i===cj,col=lo?'#3DD6F5':hi?'#FF8A4C':'#F2F4F7',bd=lo?'#3DD6F5':hi?'#FF8A4C':'#232B38';
+  var pct=Math.max(4,Math.min(100,(v-2.8)/(4.2-2.8)*100));
+  return'<div style="background:#151922;border:1.5px solid '+bd+';border-radius:14px;padding:8px 6px 7px;text-align:center"><div class="sm" style="font-size:11px">เซลล์ '+(i+1)+'</div><div class="nm" style="font-size:18px;color:'+col+';margin:2px 0">'+v.toFixed(3)+'</div><div style="height:4px;border-radius:9px;background:#232B38;overflow:hidden"><i style="display:block;height:100%;width:'+pct.toFixed(0)+'%;background:'+(lo?'#3DD6F5':hi?'#FF8A4C':'#5B6779')+'"></i></div><div class="sm nm" style="font-size:11px;margin-top:4px;color:'+(Math.abs(dv)<3?'#9AA6B5':dv>0?'#FF9C9C':'#7FDCA0')+'">'+(dv>0?'+':'')+dv+' mV</div></div>'}).join('')+'</div>';
+ h+='<div class="sm" style="text-align:center">กรอบฟ้า = ต่ำสุด · กรอบส้ม = สูงสุด · ตัวเลขล่าง = ต่างจากค่าเฉลี่ย</div>';
+ el.style.display='flex';el.style.flexDirection='column';el.style.gap='12px';
+ el.innerHTML=h;
 }
 function drawHeat(){
  var cv=$('#hm');if(!cv)return;
@@ -540,7 +554,7 @@ function loadHist(){
   $('#hfs').innerHTML=tot?'<div class="row"><span class="lb">พื้นที่ว่าง</span><b class="nm" style="font-size:13px">'+kb(Math.max(0,tot-used))+'</b></div><div class="bar"><i style="width:'+(ss*100/tot).toFixed(1)+'%;background:#FFC61A"></i><i style="width:'+(bgb*100/tot).toFixed(1)+'%;background:#3DD6F5"></i></div><div class="sm" style="display:flex;gap:14px;flex-wrap:wrap"><span>■ Session '+kb(ss)+'</span><span>■ พื้นหลัง '+kb(bgb)+'</span></div>':'';
   $('#hl').innerHTML=HIST.length?HIST.map(function(s){
    var live=s.st===3,flag=s.st===2?'<span class="chip" style="color:#FFC61A">กู้คืนหลังไฟดับ</span>':live?'<span class="chip" style="color:#FF9C9C"><i class="dot rec" style="background:#FF6B6B"></i>กำลังบันทึก</span>':'';
-   return'<div class="cd" data-id="'+s.id+'" style="display:flex;flex-direction:column;gap:8px;cursor:pointer;margin-bottom:12px"><div class="row"><b style="font-size:16px;overflow:hidden;text-overflow:ellipsis">'+esc(s.name||'Session '+s.id)+'</b><span class="sm" style="flex:none">'+when(s.t)+'</span></div>'+(flag?'<div>'+flag+'</div>':'')+'<div class="row" style="font-size:12px;color:#C9D2DE;flex-wrap:wrap"><span class="nm">'+dur(s.dur)+'</span><span>'+sgn(s.ah)+' Ah</span><span>'+(Math.abs(s.wh)/1000).toFixed(2)+' kWh</span><span class="sm">'+kb(s.size)+'</span></div></div>';
+   return'<div class="cd" data-id="'+s.id+'" style="display:flex;flex-direction:column;gap:8px;cursor:pointer;margin-bottom:12px"><div class="row"><b style="font-size:16px">'+esc(sessTitle(s))+'</b><span class="sm" style="flex:none">'+(s.rate/1000)+' วิ/จุด</span></div>'+(sessSub(s)?'<div style="margin-top:-4px;font-size:13px;color:#C9D2DE">'+esc(sessSub(s))+'</div>':'')+(flag?'<div>'+flag+'</div>':'')+'<div class="row" style="font-size:12px;color:#C9D2DE;flex-wrap:wrap"><span class="nm">'+dur(s.dur)+'</span><span>'+sgn(s.ah)+' Ah</span><span>'+(Math.abs(s.wh)/1000).toFixed(2)+' kWh</span><span class="sm">'+kb(s.size)+'</span></div></div>';
   }).join(''):'<div class="cd sm">ยังไม่มี Session — กด START ที่หน้าภาพรวมเพื่อเริ่มบันทึก</div>';
   Array.prototype.forEach.call($('#hl').querySelectorAll('[data-id]'),function(c){c.onclick=function(){openSum(+c.dataset.id)}});
   drawBg(r.j.bg&&r.j.bg.n||0);
@@ -577,20 +591,20 @@ function openSum(id){
   var el=$('#p-sum');
   if(!s){el.innerHTML='<div class="cd sm">ไม่พบ Session</div>';go('sum');return}
   var live=s.st===3;
-  el.innerHTML='<div class="row" style="justify-content:flex-start;gap:8px"><button class="bt" id="sback" style="min-height:44px;width:44px;padding:0;border-radius:50%" aria-label="กลับ">‹</button><b style="font-size:18px;overflow:hidden;text-overflow:ellipsis" id="sname">'+esc(s.name||'Session '+s.id)+'</b></div>'+
+  el.innerHTML='<div class="row" style="justify-content:flex-start;gap:8px"><button class="bt" id="sback" style="min-height:44px;width:44px;padding:0;border-radius:50%" aria-label="กลับ">‹</button><b style="font-size:18px" id="sname">'+esc(sessTitle(s))+'</b></div>'+
   '<div class="cd row"><span class="sm" style="font-size:13px">'+fulldt(s.t)+'</span><span class="chip">'+(s.rate/1000)+' วินาที/จุด</span></div>'+
   (s.st===2?'<div class="cd warn">Session นี้ถูกกู้คืนหลังไฟดับ ข้อมูลถึงจุดสุดท้ายที่บันทึกทันยังอยู่ครบ</div>':'')+
   (live?'<div class="cd warn">กำลังบันทึกอยู่ — ค่าสรุปจะอัปเดตเมื่อกด STOP</div>':'')+
   '<button class="bt y" id="sgraph" style="min-height:52px">เปิดกราฟเต็ม · ซูมดูทีละจุด</button>'+
   '<div class="cd g2">'+[['ระยะเวลา',dur(s.dur),''],['พลังงานที่ใช้',(s.wh/1000).toFixed(2),'kWh'],['ความจุที่ใช้',s.ah.toFixed(2),'Ah'],['SOC',s.s0+' → '+s.s1,'%'],['กำลังสูงสุด',(s.pw/1000).toFixed(2),'kW'],['กระแสสูงสุด',s.pa.toFixed(1),'A'],['แรงดันต่ำสุด',s.minv>0&&s.minv<1e6?s.minv.toFixed(1):'—','V'],['อุณหภูมิสูงสุด',s.maxt>-1e6?s.maxt.toFixed(1):'—','°C'],['Δ เซลล์สูงสุด',s.dmv,'mV'],['ไฟล์',kb(s.size),'']].map(function(x){return'<div><div class="lb" style="font-size:10px">'+x[0]+'</div><div class="nm" style="font-size:21px">'+x[1]+' <span class="u">'+x[2]+'</span></div></div>'}).join('')+'</div>'+
-  '<div class="cd" style="display:flex;flex-direction:column;gap:10px"><label class="lb" for="rn">เปลี่ยนชื่อ</label><div style="display:flex;gap:8px"><input id="rn" class="inp" maxlength="40" value="'+esc(s.name||'')+'"><button class="bt" id="rnb" style="flex:none">บันทึก</button></div></div>'+
+  '<div class="cd" style="display:flex;flex-direction:column;gap:10px"><label class="lb" for="rn">ชื่อเพิ่มเติม (ไม่ใส่ก็ได้)</label><div style="display:flex;gap:8px"><input id="rn" class="inp" maxlength="40" placeholder="เช่น ทดสอบขึ้นเขา" value="'+esc(sessSub(s))+'"><button class="bt" id="rnb" style="flex:none">บันทึก</button></div></div>'+
   '<a class="bt y" id="csv" href="/api/rec/csv?id='+s.id+'" download style="text-decoration:none">'+ic('M12 3v12M7 11l5 5 5-5M4 20h16',20,2.5,'#0B0D10')+'ดาวน์โหลด CSV</a>'+
   '<button class="bt" id="sdel" style="color:#FF9C9C;border:1px solid #5A2327;background:#1A0F10" '+(live?'disabled':'')+'>ลบ Session นี้</button>';
   go('sum');
   $('#sback').onclick=function(){go('hist')};
   $('#sgraph').onclick=function(){gWant=s.id;go('graph')};
-  $('#rnb').onclick=function(){var v=$('#rn').value.trim();if(!v){toast('กรุณาใส่ชื่อ');return}api('/api/rec/rename',{id:s.id,name:v}).then(function(r){if(r.ok){s.name=v;$('#sname').textContent=v;if(gId===s.id&&D)D.name=v;toast('บันทึกชื่อแล้ว')}else toast(errTxt(r.j))})};
-  $('#sdel').onclick=function(){ask('ลบ "'+(s.name||'Session '+s.id)+'" ถาวร? กู้คืนไม่ได้',function(){api('/api/rec/delete',{id:s.id}).then(function(r){if(r.ok){if(gId===s.id){gId=0;G=null;D=null}toast('ลบแล้ว');go('hist')}else toast(errTxt(r.j))})});};
+  $('#rnb').onclick=function(){var v=$('#rn').value.trim();if(!v){toast('กรุณาใส่ชื่อ');return}api('/api/rec/rename',{id:s.id,name:v}).then(function(r){if(r.ok){s.name=v;if(gId===s.id&&D)D.name=v;lastS.t=0;toast('บันทึกชื่อแล้ว')}else toast(errTxt(r.j))})};
+  $('#sdel').onclick=function(){ask('ลบ "'+sessTitle(s)+'" ถาวร? กู้คืนไม่ได้',function(){api('/api/rec/delete',{id:s.id}).then(function(r){if(r.ok){if(gId===s.id){gId=0;G=null;D=null}toast('ลบแล้ว');lastS.t=0;go('hist')}else toast(errTxt(r.j))})});};
  }
  var f=HIST.filter(function(x){return x.id===id})[0];
  if(f){s=f;show()}else api('/api/rec/list').then(function(r){HIST=r.j.sessions||[];s=HIST.filter(function(x){return x.id===id})[0]||null;show()});
