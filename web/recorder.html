@@ -177,8 +177,8 @@ function renderLive(){
  if(!ST){el.innerHTML='<div class="cd sm">กำลังเชื่อมต่อกับบอร์ด…</div>';return}
  if(ST.rec){renderRec(el);return}
  if(selRate===null)selRate=(ST.cfg&&ST.cfg.rate)||1000;
- var rs=document.activeElement&&document.activeElement.id==='sn';
- if(rs&&el.dataset.mode==='idle'){updIdleNums();return}
+ var key=[ST.live,ST.linked,ST.stoppedFull,selRate].join();
+ if(el.dataset.mode==='idle'&&el.dataset.key===key){updIdleNums();return}
  var live=ST.live;
  var h='';
  if(ST.stoppedFull)h+='<div class="cd warn"><b>การบันทึกหยุดเองเพราะพื้นที่เต็ม</b><br>ข้อมูลที่บันทึกมาถูกเก็บไว้ครบ ลบ Session เก่าในหน้าประวัติเพื่อเพิ่มพื้นที่</div>';
@@ -187,7 +187,7 @@ function renderLive(){
  h+='<button class="bt y" id="start" style="min-height:76px;border-radius:22px;font-size:22px;box-shadow:0 0 0 6px #FFC61A22" '+(live?'':'disabled')+'><svg width="26" height="26" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="#0B0D10"/></svg>START</button>';
  h+='<div class="sm" style="text-align:center">หรือกดปุ่ม BOOT บนบอร์ดสั้นๆ 1 ครั้งเพื่อ START / STOP</div>';
  h+='<div id="lastS"></div>'+fsBar();
- el.innerHTML=h;el.dataset.mode='idle';
+ el.innerHTML=h;el.dataset.mode='idle';el.dataset.key=key;
  updIdleNums();
  $('#sn').oninput=function(){nameDraft=this.value};
  var gc=$('#goConn');if(gc)gc.onclick=function(){bmsTab='conn';go('bms')};
@@ -221,6 +221,16 @@ function spark(arr,w,h){
  return'<svg viewBox="0 0 '+w+' '+h+'" width="100%" style="display:block;margin-top:8px"><defs><linearGradient id="gL" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFC61A" stop-opacity=".4"/><stop offset="1" stop-color="#FFC61A" stop-opacity="0"/></linearGradient></defs><path d="M0,'+(h*.25)+'H'+w+'M0,'+(h*.5)+'H'+w+'M0,'+(h*.75)+'H'+w+'" stroke="#232B38"/><path d="'+p+' L'+w+','+h+' L0,'+h+'Z" fill="url(#gL)"/><path d="'+p+'" fill="none" stroke="#FFC61A" stroke-width="2.4" stroke-linejoin="round"/><circle cx="'+w+'" cy="'+ly.toFixed(1)+'" r="9" fill="#FFC61A" opacity=".25"/><circle cx="'+w+'" cy="'+ly.toFixed(1)+'" r="5" fill="#FFC61A"/></svg>';
 }
 function renderRec(el){
+ if(el.dataset.mode!=='rec'){var h='';
+ h+='<div class="g2" style="gap:10px"><button class="bt o" id="mark" style="border:1px solid #2A3341">'+ic('M6 3v18M6 4h11l-2 4 2 4H6',20,2.2,'#FFC61A')+'ปักหมุด</button><button class="bt r" id="stop"><svg width="18" height="18" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#0B0D10"/></svg>STOP</button></div>';
+ h+='<button class="bt" id="seeG" style="min-height:48px">'+ic(ICONS.graph,20,2.4,'#FFC61A')+'ดูกราฟ Session นี้แบบสด</button>'+'<div id="recFs"></div>';
+ el.innerHTML='<div id="recDyn" style="display:flex;flex-direction:column;gap:12px"></div>'+h;el.dataset.mode='rec';
+
+ $('#mark').onclick=function(){api('/api/rec/mark',{}).then(function(r){toast(r.ok?'ปักหมุดที่จุดถัดไปแล้ว':errTxt(r.j))})};
+ $('#stop').onclick=function(){ask('หยุดการบันทึก?',function(){api('/api/rec/stop',{}).then(function(){toast('หยุดบันทึกแล้ว');LIVE=[];poll.now()})});};
+ $('#seeG').onclick=function(){gWant=ST.id;go('graph')};
+ }
+ var h='';
  var a=ST.acc||{};
  var h='<div class="cd" style="background:#2A1416;border-color:#5A2327"><div class="row"><div style="display:flex;align-items:center;gap:12px;min-width:0"><i class="rec dot" style="width:14px;height:14px;background:#FF6B6B;flex:none"></i><div style="min-width:0"><div style="font-size:12px;font-weight:700;color:#FF9C9C;letter-spacing:.04em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">REC · '+esc(ST.name||'')+'</div><div class="nm" style="font-size:34px;line-height:1.1">'+dur(ST.elapsed)+'</div></div></div><div class="sm" style="text-align:right;line-height:1.5;color:#C9D2DE;flex:none">ทุก '+(ST.rate/1000)+' วินาที<br><b class="nm">'+(ST.n||0).toLocaleString()+'</b> จุด</div></div></div>';
  if(!ST.live)h+='<div class="cd warn"><b>ไม่มีข้อมูลสดจาก BMS</b><br>บอร์ดบันทึกค่าล่าสุดต่อไปและทำเครื่องหมาย "ค้าง" ไว้ จะกลับมาเป็นข้อมูลจริงเมื่อ BMS ต่อใหม่</div>';
@@ -229,12 +239,7 @@ function renderRec(el){
  h+='<div class="cd"><div class="row"><span class="lb">กำลังไฟ · 60 วินาทีล่าสุด</span><span class="chip" style="color:#FFC61A">'+(w>20?'จ่ายไฟ':w<-20?'ชาร์จ':'พัก')+'</span></div>'+spark(LIVE,330,110)+'</div>';
  h+='<div class="cd"><span class="lb">สรุปค่า Session นี้</span><div class="g3" style="margin-top:10px">'+stat('ใช้ไป',(a.ah||0).toFixed(2),'Ah',0,18)+stat('พลังงาน',Math.round(a.wh||0).toLocaleString(),'Wh',0,18)+stat('กำลังสูงสุด',((a.peakW||0)/1000).toFixed(2),'kW',0,18)+stat('กระแสสูงสุด',(a.peakA||0).toFixed(1),'A',0,18)+stat('แรงดันต่ำสุด',(a.minV||0).toFixed(1),'V',0,18)+stat('Δ เซลล์สูงสุด',a.maxD||0,'mV',0,18)+'</div></div>';
  h+='<div class="cd g3" style="text-align:center">'+[['เซนเซอร์ 1',ST.t1],['เซนเซอร์ 2',ST.t2],['MOSFET',ST.mos]].map(function(x){return'<div><div class="sm" style="font-size:11px">'+x[0]+'</div><div class="nm" style="font-size:20px;color:#FF8A4C">'+(x[1]===undefined?'—':x[1].toFixed(1)+'°')+'</div></div>'}).join('')+'</div>';
- h+='<div class="g2" style="gap:10px"><button class="bt o" id="mark" style="border:1px solid #2A3341">'+ic('M6 3v18M6 4h11l-2 4 2 4H6',20,2.2,'#FFC61A')+'ปักหมุด</button><button class="bt r" id="stop"><svg width="18" height="18" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#0B0D10"/></svg>STOP</button></div>';
- h+='<button class="bt" id="seeG" style="min-height:48px">'+ic(ICONS.graph,20,2.4,'#FFC61A')+'ดูกราฟ Session นี้แบบสด</button>'+fsBar();
- el.innerHTML=h;el.dataset.mode='rec';
- $('#mark').onclick=function(){api('/api/rec/mark',{}).then(function(r){toast(r.ok?'ปักหมุดที่จุดถัดไปแล้ว':errTxt(r.j))})};
- $('#stop').onclick=function(){if(!confirm('หยุดการบันทึก?'))return;api('/api/rec/stop',{}).then(function(){toast('หยุดบันทึกแล้ว');LIVE=[];poll.now()})};
- $('#seeG').onclick=function(){gWant=ST.id;go('graph')};
+ $('#recDyn').innerHTML=h;$('#recFs').innerHTML=fsBar();
 }
 
 /* ================= SESSION DATA ================= */
@@ -585,7 +590,7 @@ function openSum(id){
   $('#sback').onclick=function(){go('hist')};
   $('#sgraph').onclick=function(){gWant=s.id;go('graph')};
   $('#rnb').onclick=function(){var v=$('#rn').value.trim();if(!v){toast('กรุณาใส่ชื่อ');return}api('/api/rec/rename',{id:s.id,name:v}).then(function(r){if(r.ok){s.name=v;$('#sname').textContent=v;if(gId===s.id&&D)D.name=v;toast('บันทึกชื่อแล้ว')}else toast(errTxt(r.j))})};
-  $('#sdel').onclick=function(){if(!confirm('ลบ "'+(s.name||'Session '+s.id)+'" ถาวร? กู้คืนไม่ได้'))return;api('/api/rec/delete',{id:s.id}).then(function(r){if(r.ok){if(gId===s.id){gId=0;G=null;D=null}toast('ลบแล้ว');go('hist')}else toast(errTxt(r.j))})};
+  $('#sdel').onclick=function(){ask('ลบ "'+(s.name||'Session '+s.id)+'" ถาวร? กู้คืนไม่ได้',function(){api('/api/rec/delete',{id:s.id}).then(function(r){if(r.ok){if(gId===s.id){gId=0;G=null;D=null}toast('ลบแล้ว');go('hist')}else toast(errTxt(r.j))})});};
  }
  var f=HIST.filter(function(x){return x.id===id})[0];
  if(f){s=f;show()}else api('/api/rec/list').then(function(r){HIST=r.j.sessions||[];s=HIST.filter(function(x){return x.id===id})[0]||null;show()});
@@ -621,8 +626,14 @@ function renderParams(){
  b.innerHTML=h;
  $('#reread').onclick=function(){api('/api/read',{}).then(function(){toast('สั่งอ่านค่าแล้ว รอสักครู่…');setTimeout(loadParams,2500)})};
  $('#reloadp').onclick=loadParams;
- Array.prototype.forEach.call(b.querySelectorAll('[data-sw]'),function(s){s.onclick=function(){var i=+s.dataset.sw,to=!sw[i];if(!confirm((to?'เปิด ':'ปิด ')+SWN[i]+' ?\nคำสั่งนี้จะถูกส่งไปที่ BMS ทันที'))return;api('/api/bms/switch',{which:i,on:to}).then(function(r){if(r.ok){toast('ส่งคำสั่งแล้ว');setTimeout(loadParams,2500)}else toast(errTxt(r.j),4500)})}});
+ Array.prototype.forEach.call(b.querySelectorAll('[data-sw]'),function(s){s.onclick=function(){var i=+s.dataset.sw,to=!sw[i];ask((to?'เปิด ':'ปิด ')+SWN[i]+' ?\nคำสั่งนี้จะถูกส่งไปที่ BMS ทันที',function(){api('/api/bms/switch',{which:i,on:to}).then(function(r){if(r.ok){toast('ส่งคำสั่งแล้ว');setTimeout(loadParams,2500)}else toast(errTxt(r.j),4500)})});}});
  Array.prototype.forEach.call(b.querySelectorAll('[data-i]'),function(s){s.onclick=function(){editParam(+s.dataset.i)}});
+}
+function ask(msg,yes){
+ $('#sheet').dataset.lock='1';
+ openSheet('<div style="font-size:17px;line-height:1.6;white-space:pre-line">'+esc(msg)+'</div><div class="g2" style="gap:10px"><button class="bt" id="askNo" style="min-height:54px">ยกเลิก</button><button class="bt y" id="askYes" style="min-height:54px">ยืนยัน</button></div>');
+ $('#askNo').onclick=function(){delete $('#sheet').dataset.lock;closeSheet()};
+ $('#askYes').onclick=function(){delete $('#sheet').dataset.lock;closeSheet();yes()};
 }
 function openSheet(h){$('#sheetBody').innerHTML=h;$('#sheet').style.display='flex'}
 function closeSheet(){$('#sheet').style.display='none'}
@@ -638,7 +649,7 @@ function editParam(i){
  hold('#pm',-1);hold('#pp',1);show();
  $('#xc').onclick=closeSheet;
  $('#pgo').onclick=function(){
-  if(!confirm('เขียน '+q.name+' = '+val.toFixed(dec)+' '+(q.unit||'')+' ลง BMS ?'))return;
+  
   $('#pgo').disabled=true;
   api('/api/bms/param',{index:i,value:val}).then(function(r){
    if(!r.ok){$('#pmsg').innerHTML='<span class="err">'+esc(errTxt(r.j))+'</span>';$('#pgo').disabled=false;return}
@@ -660,11 +671,11 @@ function loadConn(){
   h+='<div class="cd"><span class="lb">บอร์ดและการบันทึก</span>'+[['Wi-Fi ของบอร์ด',(ST&&ST.ap&&ST.ap.ssid)||(ST&&ST.board)||'—'],['เวลาจริง',ST&&ST.t?fulldt(ST.t):'ยังไม่ได้ตั้ง'],['ประวัติพื้นหลัง',ST&&ST.cfg&&ST.cfg.bg?'เปิด · ทุก 1 นาที':'ปิด'],['พื้นที่เก็บข้อมูล',ST&&ST.fs?kb(ST.fs.used)+' / '+kb(ST.fs.total):'—'],['Firmware',(ST&&ST.fw)||'—']].map(function(x,i){return'<div class="row" style="min-height:44px;border-bottom:1px solid #1E2530"><span style="font-size:14px">'+x[0]+'</span><b style="font-size:14px;text-align:right">'+esc(x[1])+'</b></div>'}).join('')+'<div class="row" style="min-height:52px"><span style="font-size:15px">บันทึกประวัติพื้นหลัง</span><button class="sw'+(ST&&ST.cfg&&ST.cfg.bg?' on':'')+'" id="bgsw" aria-label="ประวัติพื้นหลัง"><i></i></button></div><a class="bt o" href="/classic" style="text-decoration:none;margin-top:6px">เปิดหน้าตั้งค่าเต็ม (Wi-Fi บ้าน / Cloud / อินเวอร์เตอร์)</a></div>';
   h+='<div class="cd" style="display:flex;flex-direction:column;gap:10px"><span class="lb">ชื่อและรหัสผ่าน Wi-Fi ของบอร์ด</span><div class="sm" style="font-size:13px;line-height:1.5">เปลี่ยนชื่อเพื่อไม่ให้ซ้ำกับบอร์ดตัวอื่น ใส่รหัสผ่านถ้าต้องการล็อก (เว้นว่าง = ไม่มีรหัสผ่าน) หลังบันทึกบอร์ดจะรีสตาร์ต แล้วต้องเชื่อม Wi-Fi ใหม่ด้วยชื่อใหม่</div><label for="apn" style="font-size:13px;color:#C9D2DE">ชื่อ Wi-Fi (สูงสุด 32 ไบต์ ≈ อังกฤษ 32 ตัว หรือ ไทยราว 10 ตัว)</label><input id="apn" class="inp" maxlength="32" value="'+esc((ST&&ST.ap&&ST.ap.ssid)||'')+'"><label for="appass" style="font-size:13px;color:#C9D2DE">รหัสผ่านใหม่ (8-63 ตัวอักษร ภาษาอังกฤษ/ตัวเลข)</label><input id="appass" class="inp" maxlength="63" autocomplete="off" placeholder="'+(ST&&ST.ap&&ST.ap.secured?'มีรหัสผ่านอยู่ — พิมพ์ใหม่เพื่อเปลี่ยน':'ไม่มีรหัสผ่าน')+'"><div class="g2" style="gap:8px"><button class="bt y" id="apsave">บันทึกและรีสตาร์ต</button><button class="bt o" id="apreset">คืนค่าเดิม</button></div>'+(ST&&ST.rec?'<div class="sm err">กำลังบันทึกอยู่ — กด STOP ก่อนจึงจะเปลี่ยนได้</div>':'')+'</div>';
   $('#bmsBody').innerHTML=h;
-  function apSend(body,msg){if(!confirm(msg))return;api('/api/rec/wifi',body).then(function(r){if(r.ok)openSheet('<b style="font-size:19px">บันทึกแล้ว บอร์ดกำลังรีสตาร์ต</b><div style="font-size:15px;line-height:1.7">รอประมาณ 10 วินาที แล้วไปที่การตั้งค่า Wi-Fi ของมือถือ เชื่อมต่อกับชื่อ Wi-Fi ใหม่ จากนั้นเปิด <b>http://192.168.4.1</b> อีกครั้ง</div>');else toast(({ssid_len:'ชื่อต้องยาว 1-32 ไบต์ (อังกฤษ 1 ตัว = 1 ไบต์, ไทย 1 ตัว = 3 ไบต์)',pass_len:'รหัสผ่านต้องยาว 8-63 ตัวอักษร (หรือเว้นว่างถ้าไม่ต้องการรหัส)',pass_chars:'รหัสผ่านใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และสัญลักษณ์',recording:'กำลังบันทึกอยู่ กด STOP ก่อน'})[r.j.error]||errTxt(r.j),5000)})}
-  $('#apsave').onclick=function(){var n=$('#apn').value.trim(),pw=$('#appass').value;var nb=new TextEncoder().encode(n).length;if(nb<1||nb>32){toast('ชื่อ Wi-Fi ยาว '+nb+' ไบต์ (ต้อง 1-32) ไทย 1 ตัว = 3 ไบต์ ลองใช้ชื่อสั้นลง หรือใช้ภาษาอังกฤษ',5500);return}var body={ssid:n,pass:pw};if(!pw&&ST&&ST.ap&&ST.ap.secured){if(!confirm('ช่องรหัสผ่านว่าง จะเป็นการ "ลบรหัสผ่านเดิม" ใช่หรือไม่?'))return}apSend(body,'บันทึกชื่อ Wi-Fi "'+n+'" '+(pw?'พร้อมรหัสผ่านใหม่':'แบบไม่มีรหัสผ่าน')+' แล้วรีสตาร์ตบอร์ด?')};
+  function apSend(body,msg){ask(msg,function(){api('/api/rec/wifi',body).then(function(r){if(r.ok)openSheet('<b style="font-size:19px">บันทึกแล้ว บอร์ดกำลังรีสตาร์ต</b><div style="font-size:15px;line-height:1.7">รอประมาณ 10 วินาที แล้วไปที่การตั้งค่า Wi-Fi ของมือถือ เชื่อมต่อกับชื่อ Wi-Fi ใหม่ จากนั้นเปิด <b>http://192.168.4.1</b> อีกครั้ง</div>');else toast(({ssid_len:'ชื่อต้องยาว 1-32 ไบต์ (อังกฤษ 1 ตัว = 1 ไบต์, ไทย 1 ตัว = 3 ไบต์)',pass_len:'รหัสผ่านต้องยาว 8-63 ตัวอักษร (หรือเว้นว่างถ้าไม่ต้องการรหัส)',pass_chars:'รหัสผ่านใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และสัญลักษณ์',recording:'กำลังบันทึกอยู่ กด STOP ก่อน'})[r.j.error]||errTxt(r.j),5000)})});}
+  $('#apsave').onclick=function(){var n=$('#apn').value.trim(),pw=$('#appass').value;var nb=new TextEncoder().encode(n).length;if(nb<1||nb>32){toast('ชื่อ Wi-Fi ยาว '+nb+' ไบต์ (ต้อง 1-32) ไทย 1 ตัว = 3 ไบต์ ลองใช้ชื่อสั้นลง หรือใช้ภาษาอังกฤษ',5500);return}var body={ssid:n,pass:pw};apSend(body,'บันทึกชื่อ Wi-Fi "'+n+'" '+(pw?'พร้อมรหัสผ่านใหม่':'แบบไม่มีรหัสผ่าน')+(!pw&&ST&&ST.ap&&ST.ap.secured?'\n(รหัสผ่านเดิมจะถูกลบ)':'')+' แล้วรีสตาร์ตบอร์ด?')};
   $('#apreset').onclick=function(){apSend({reset:true},'คืนเป็นชื่อ "Battlab recorder" ไม่มีรหัสผ่าน แล้วรีสตาร์ตบอร์ด?')};
   $('#auto').onclick=function(){api('/api/auto',{}).then(function(){toast('กำลังค้นหาและเชื่อมต่ออัตโนมัติ…');setTimeout(loadConn,4000)})};
-  $('#disc').onclick=function(){if(!confirm('ตัดการเชื่อมต่อ BMS?'+(ST&&ST.rec?'\nกำลังบันทึกอยู่ — ข้อมูลจะถูกทำเครื่องหมายว่าค้างจนกว่าจะต่อใหม่':'')))return;api('/api/disconnect',{}).then(function(){toast('ตัดการเชื่อมต่อแล้ว');setTimeout(loadConn,1500)})};
+  $('#disc').onclick=function(){ask('ตัดการเชื่อมต่อ BMS?'+(ST&&ST.rec?'\nกำลังบันทึกอยู่ — ข้อมูลจะถูกทำเครื่องหมายว่าค้างจนกว่าจะต่อใหม่':''),function(){api('/api/disconnect',{}).then(function(){toast('ตัดการเชื่อมต่อแล้ว');setTimeout(loadConn,1500)})});};
   $('#showAll').onclick=function(){showAll=!showAll;loadConn()};
   $('#scan').onclick=function(){api('/api/scan',{}).then(function(){toast('กำลังค้นหา… รอ 8 วินาที');setTimeout(loadConn,8000)})};
   $('#sendAuth').onclick=function(){api('/api/auth',{bluetooth_code:$('#p1').value,parameter_code:$('#p2').value}).then(function(r){toast(r.ok?'ส่งรหัสแล้ว กำลังเชื่อมต่อใหม่…':errTxt(r.j),4500);if(r.ok)setTimeout(loadConn,4000)})};
