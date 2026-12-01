@@ -12,6 +12,9 @@
 #include "ble_channels.h"
 #include "ui.h"
 #include "display.h"
+#ifdef BATTLAB_RECORDER
+#include "recorder.h"
+#endif
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <NimBLEDevice.h>
@@ -1824,6 +1827,19 @@ static void hueToRgb(float hue, float &r, float &g, float &b) {
     default: r = 1; b = x; break;
   }
 }
+#ifdef BATTLAB_RECORDER
+static void recSnap(recorder::Live &L) {
+  Guard g;
+  L.linked = shared.linked;
+  L.have = shared.have;
+  L.ageMs = shared.have ? uint32_t(millis() - shared.stamp) : 0;
+  L.s = shared.sample;
+  L.rssi = shared.rssi;
+  strncpy(L.model, shared.model.c_str(), sizeof L.model - 1);
+  strncpy(L.board, devName.c_str(), sizeof L.board - 1);
+  strncpy(L.fw, BATTLAB_FW, sizeof L.fw - 1);
+}
+#endif
 void ledTask(void *) {
 #if defined(BATTLAB_CYD35) && !defined(BATTLAB_ES3C40)
   const uint8_t pins[3] = {4, 16, 17};
@@ -3768,8 +3784,13 @@ void setup() {
   Serial.printf("\nBATTLAB " BATTLAB_FW "\nWi-Fi + Bluetooth name: %s (open)\nAP started: %s\nhttp://192.168.4.1\n", devName.c_str(), apStarted ? "YES" : "NO");
   const char *headers[] = {"Origin"};
   web.collectHeaders(headers, 1);
+#ifdef BATTLAB_RECORDER
+  web.on("/classic", HTTP_GET,
+         []() { web.send_P(200, "text/html; charset=utf-8", UI_HTML); });
+#else
   web.on("/", HTTP_GET,
          []() { web.send_P(200, "text/html; charset=utf-8", UI_HTML); });
+#endif
   web.on("/api/state", HTTP_GET, stateApi);
   web.on("/api/bms/params", HTTP_GET, []() {
     DynamicJsonDocument d(12288);
@@ -4034,6 +4055,9 @@ void setup() {
   });
   web.onNotFound(
       []() { error(404, "Not found / BMS writes are not implemented"); });
+#ifdef BATTLAB_RECORDER
+  recorder::begin(web, recSnap, localRequest); // sets its own onNotFound (captive portal)
+#endif
   web.begin();
   xTaskCreatePinnedToCore(bleWorker, "ble", 12288, nullptr, 1, nullptr, 0);
   ledLoad();
@@ -4048,6 +4072,9 @@ void setup() {
 }
 void loop() {
   web.handleClient();
+#ifdef BATTLAB_RECORDER
+  recorder::tick();
+#endif
   Config saved;
   bool persist = false;
   {

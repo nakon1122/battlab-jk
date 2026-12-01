@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0B0D10">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><title>BATTLAB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0B0D10;color:#F2F4F7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Thai",sans-serif;min-height:100vh;display:flex;justify-content:center}
+.w{width:100%;max-width:420px;padding:44px 22px 28px;display:flex;flex-direction:column;gap:18px;align-items:center;text-align:center}
+.cd{width:100%;text-align:left;background:#151922;border:1px solid #232B38;border-radius:18px;padding:14px}
+.lb{font-size:11px;letter-spacing:.06em;color:#9AA6B5;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:9px 14px;font-weight:600;font-size:14px;color:#4ADE80;border:1px solid #2A5E3C;background:#102418}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:64px;border-radius:20px;background:#FFC61A;color:#0B0D10;font-weight:800;font-size:19px;text-decoration:none;box-shadow:0 0 0 6px #FFC61A22}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;text-align:center}.g3 .cd{padding:10px}.g3 b{font-size:13px}
+</style></head><body><div class="w">
+<svg width="84" height="84" viewBox="0 0 24 24"><rect width="24" height="24" rx="7" fill="#FFC61A"/><path d="M13 3L6 13.5h5L10 21l8-11h-5.2z" fill="#0B0D10"/></svg>
+<div><div style="font-size:30px;font-weight:800">Batt<span style="color:#FFC61A"> Lab</span></div><div style="font-size:12px;color:#9AA6B5;margin-top:2px;letter-spacing:.14em">SESSION RECORDER</div></div>
+<div class="chip"><span id="bn">เชื่อมต่อ BATTLAB สำเร็จ</span></div>
+<div style="font-size:15px;line-height:1.6;color:#C9D2DE">กดปุ่มด้านล่างเพื่อเปิดแดชบอร์ด<br>ดูกราฟและบันทึกข้อมูลแบตเตอรี่</div>
+<a class="btn" href="http://192.168.4.1/">เปิดแดชบอร์ด &rarr;</a>
+<div class="cd"><div class="lb">ลิงก์สำรอง</div><div style="font-size:18px;font-weight:700;color:#3DD6F5;margin-top:4px;word-break:break-all">http://192.168.4.1</div><div style="font-size:12px;color:#9AA6B5;margin-top:6px">พิมพ์ลิงก์นี้ในเบราว์เซอร์ได้เสมอ</div></div>
+<div class="cd" style="background:#241E0C;border-color:#5A4A12;font-size:13px;line-height:1.55;color:#F1DC8A">ถ้าหน้านี้เปิดในหน้าต่างเล็กของระบบ ให้แตะเมนู &#8942; (Android) หรือไอคอนเข็มทิศ (iPhone) แล้วเลือก "เปิดในเบราว์เซอร์" เพื่อให้กราฟและการติดตั้งใช้งานได้เต็มที่</div>
+<div class="g3"><div class="cd"><div class="lb">BMS</div><b id="s1">—</b></div><div class="cd"><div class="lb">เวลา</div><b id="s2">—</b></div><div class="cd"><div class="lb">พื้นที่ว่าง</div><b id="s3">—</b></div></div>
+</div>
+<script>
+(function(){try{fetch('/api/rec/state',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
+var p=function(n){return(n<10?'0':'')+n};
+document.getElementById('bn').textContent='เชื่อมต่อ '+(s.board||'BATTLAB')+' สำเร็จ';
+document.getElementById('s1').textContent=s.live?'ต่อแล้ว':s.linked?'รอข้อมูล':'ยังไม่ต่อ';
+var d=new Date(),el=document.getElementById('s2');el.textContent=p(d.getHours())+':'+p(d.getMinutes());
+document.getElementById('s3').textContent=s.fs?(s.fs.free/1048576).toFixed(1)+' MB':'—';
+if(!s.t||Math.abs(s.t-Date.now()/1000)>5)fetch('/api/rec/time',{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({epoch:Math.floor(Date.now()/1000)})});
+}).catch(function(){})}catch(e){}})();
+</script></body></html>
