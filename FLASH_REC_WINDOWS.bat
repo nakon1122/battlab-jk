@@ -24,7 +24,7 @@ echo Searching for the board and writing firmware (1-2 minutes)...
 if errorlevel 1 goto failed
 echo.
 echo SUCCESS. Press the RST button on the board once.
-echo Then join Wi-Fi BATTLAB-xxxxxx (no password) or open http://192.168.4.1
+echo Then join Wi-Fi "Battlab recorder" (no password) or open http://192.168.4.1
 pause
 exit /b 0
 :failed

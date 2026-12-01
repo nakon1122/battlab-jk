@@ -36,7 +36,7 @@ LOCK = threading.Lock()
 PN = [('Cell OVP','V',2.8,4.3,.01,4.2),('OVP recovery','V',2.7,4.25,.01,4.15),('Cell UVP','V',2.0,3.4,.01,3.0),('UVP recovery','V',2.1,3.6,.01,3.2),('Power off','V',2.0,3.3,.01,2.8),('Balance start','V',2.8,4.2,.01,3.9),('Balance trigger','V',.01,.1,.001,.01),('Max balance I','A',.1,5,.1,2.0),('Max charge I','A',1,200,1,40),('Max discharge I','A',1,300,1,150),('Charge OTP','C',40,80,1,55),('Discharge OTP','C',40,90,1,65),('Charge UTP','C',-20,20,1,0),('MOS OTP','C',50,110,1,85),('Capacity','Ah',10,1000,1,40)]
 
 def live():
-    return {'linked': S['linked'], 'live': S['linked'], 'model': 'JK_BD6A24S20P', 'board': 'BATTLAB-3F2A', 'fw': 'rec-1.0.0', 'rssi': -58}
+    return {'linked': S['linked'], 'live': S['linked'], 'model': 'JK_BD6A24S20P', 'board': 'Battlab recorder', 'fw': 'rec-1.0.0', 'rssi': -58}
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -91,7 +91,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {'family': 1, 'valid': True, 'last_write': '', 'params': [{'index': i, 'name': n[0], 'unit': n[1], 'min': n[2], 'max': n[3], 'step': n[4], 'value': S['params'][i] if False else n[5]} for i, n in enumerate(PN)], 'switches': S['sw']})
             if p == '/api/state':
                 return self.send(200, {'state': 'LIVE', 'ble_connected': True, 'live': True, 'model': 'JK_BD6A24S20P', 'mac': 'C8:47:80:1A:3F:2A', 'protocol': 'JK02_32S', 'detected_protocol': 'JK02_32S', 'rssi': -58, 'good_frames': 120, 'checksum_errors': 0, 'scanning': False})
-            if p == '/api/devices': return self.send(200, [{'name': 'JK_BD6A24S20P', 'mac': 'C8:47:80:1A:3F:2A', 'type': 0, 'rssi': -58, 'candidate': True}])
+            if p == '/api/devices': return self.send(200, [{'name': 'TY', 'mac': '44:72:ac:99:3d:4e', 'type': 0, 'rssi': -65, 'candidate': False}, {'name': 'JK_BD6A24S20P', 'mac': 'C8:47:80:1A:3F:2A', 'type': 0, 'rssi': -58, 'candidate': True}, {'name': '88v 21Ah', 'mac': '20:22:09:27:6c:4c', 'type': 0, 'rssi': -76, 'candidate': True}])
             if p == '/api/jk_codes': return self.send(200, {'ok': True, 'bt': '1234', 'set': '5678'})
             if p == '/api/rec/csv': return self.send(200, 'a,b\n1,2\n', 'text/csv')
         return self.send(404, {'error': 'not found'})
@@ -117,6 +117,7 @@ class H(BaseHTTPRequestHandler):
                 if b['index'] == 0 and b['value'] > 4.25: return self.send(409, {'error': 'out of safe range'})
                 PN[b['index']] = PN[b['index']][:5] + (b['value'],); return self.send(202, {'queued': True})
             if p == '/api/bms/switch': S['writes'].append(('sw', b)); S['sw'][b['which']] = b['on']; return self.send(202, {'queued': True})
+            if p == '/api/connect' and b.get('protocol') not in ('AUTO','JK02_24S','JK02_32S','ANT','JBD','DALY'): return self.send(400, {'error': 'Invalid MAC, protocol or address type'})
             if p in ('/api/auto', '/api/scan', '/api/read', '/api/disconnect', '/api/connect', '/api/auth'): S['writes'].append((p, b)); return self.send(202, {'ok': True})
         return self.send(404, {'error': 'not found'})
 
