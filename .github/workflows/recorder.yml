@@ -23,6 +23,7 @@ jobs:
         run: python tools/embed_rec_ui.py
       - name: Web UI test (mock board, real touch gestures)
         run: |
+          sudo apt-get install -y -qq fonts-thai-tlwg fonts-noto-core >/dev/null
           mkdir -p out/screens
           CHROME=$(which google-chrome || which chromium || true)
           if [ -z "$CHROME" ]; then python -m playwright install --with-deps chromium; CHROME=$(python - <<'P'
