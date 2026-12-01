@@ -1,0 +1,78 @@
+PASS chip shows BMS connected
+PASS idle overview ready
+PASS START enabled with live BMS
+PASS last-session card does not refresh/flicker
+PASS phone clock was sent to the board
+PASS recording view shows REC + name
+PASS STOP button present
+PASS live graph grows (7 -> 10)
+PASS live graph follows newest point
+PASS STOP button is not rebuilt while recording (tap cannot be lost)
+PASS in-page confirm shown (works in captive-portal browser)
+PASS STOP returns to idle
+PASS history lists 3 sessions (got 3)
+PASS summary opens
+PASS session 1 loaded 2538 points
+PASS pinch zoom in span 2537 -> 692
+PASS one-finger scrub moves exactly 1 sample per step (1030,1031,1032)
+PASS info line at cursor
+PASS value cards incl. cell diff at the cursor
+PASS cell diff (mV) computed for every point
+PASS time slider moves the cursor
+PASS tapping a card ADDS it to the chart (mixed graph)
+PASS cell diff can be graphed
+PASS tapping again removes it
+PASS next-sample button
+PASS double tap shows the whole session
+PASS graph canvas has drawn pixels (281830)
+PASS one box per cell with its voltage
+PASS heatmap drawn (279577 px)
+PASS extra name shown under the date title
+HL 1 ธ.ค. 2569 · 02:24
+1 วิ/จุด
+ทดสอบมอเตอร์ไซค์ รอบ 1
+0:00:14
+18.2 Ah
+1.44 kWh
+884 B
+1 ธ.ค. 2568 · 09:06
+2 วิ/จุด
+ชื่อใหม่ทดสอบ
+0:30:00
+18.2 Ah
+1.44 kWh
+48 KB
+30 พ.ย. 2568 · 10:53
+1 วิ/จุด
+ชาร์จเต็ม 20→100%
+0:42:18
+18.2 Ah
+1.44 kWh
+134 KB
+PASS session titles are start date/time
+PASS delete works
+PASS 15 JK parameters listed
+PASS 3 switches
+PASS stepper +step (3.00 -> 3.01)
+PASS param write + readback confirmed
+PASS value never exceeds safe max (4.3)
+PASS balancer switch turned off after confirm
+PASS connect page
+PASS only BMS candidates listed by default
+PASS show-all lists every device
+PASS selecting a device is accepted (protocol AUTO)
+PASS over-long Thai name caught in the browser
+TOAST รหัสผ่านต้องยาว 8-63 ตัวอักษร (หรือเว้นว่างถ้าไม่ต้องการรหัส)
+PASS short Wi-Fi password rejected
+PASS Wi-Fi name/password saved, restart notice shown
+APN ['Battlab รถ 2', '{"ssid":"Battlab รถ 2","secured":true}']
+PASS new Wi-Fi name shown after reload
+PASS JK code recovery
+PASS 02_install_iphone popup shown
+PASS 02_install_iphone "never" remembered
+PASS 03_install_android popup shown
+PASS 03_install_android "never" remembered
+PASS no popup on desktop UA
+PASS welcome page
+PASS no console/page errors []
+FAILS 0
