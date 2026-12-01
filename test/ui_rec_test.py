@@ -81,7 +81,9 @@ async def main():
             after = await st()
             ok(after['span'] < before['span'] * .45, 'pinch zoom in span %.0f -> %.0f' % (before['span'], after['span']))
             # zoom to ~15 samples, then single-finger scrub is point-by-point
-            await pg.click('#zp button[data-s="15"]'); await pg.wait_for_timeout(300)
+            await pg.click('#zp button[data-s="60"]'); await pg.wait_for_timeout(300)
+            await pg.evaluate('document.querySelector("#gc").scrollIntoView({block:"center"})'); await pg.wait_for_timeout(300)
+            x0, y0, w, h = await pg.evaluate('(()=>{const r=document.querySelector("#gc").getBoundingClientRect();return [r.x,r.y,r.width,r.height]})()')
             s0 = await st(); ppx = w / s0['span']
             await touch('touchStart', [(x0 + 100, y0 + 100)]); a = await st()
             await touch('touchMove', [(x0 + 100 + ppx, y0 + 100)]); await pg.wait_for_timeout(60); b2 = await st()
@@ -89,7 +91,12 @@ async def main():
             await touch('touchEnd', [])
             ok(b2['cur'] - a['cur'] == 1 and c['cur'] - b2['cur'] == 1, 'one-finger scrub moves exactly 1 sample per step (%s,%s,%s)' % (a['cur'], b2['cur'], c['cur']))
             await shot('08_graph_per_second')
-            ro = await pg.inner_text('#gro'); ok('Δ เซลล์' in ro, 'readout shows values at cursor')
+            ro = await pg.inner_text('#ginfo'); ok('Δ เซลล์' in ro, 'info line at cursor')
+            ok(await pg.evaluate('document.querySelectorAll("#gk .cd").length')==6, 'six value cards at the cursor')
+            await pg.evaluate('(()=>{const s=document.querySelector("#gsl");s.value=100;s.dispatchEvent(new Event("input"))})()'); await pg.wait_for_timeout(150)
+            ok((await st())['cur']==100, 'time slider moves the cursor')
+            await pg.click('#gk .cd[data-m="V"]'); await pg.wait_for_timeout(200)
+            ok(await pg.evaluate('G.act.V===true&&!G.act.W'), 'tapping a value card switches the chart')
             # buttons
             cur = (await st())['cur']; await pg.click('#bp1'); await pg.wait_for_timeout(120)
             ok((await st())['cur'] == cur + 1, 'next-sample button')
@@ -101,7 +108,7 @@ async def main():
             nz = await pg.evaluate('(()=>{const c=document.querySelector("#gc"),x=c.getContext("2d");const d=x.getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]>0)n++;return n})()')
             ok(nz > 3000, 'graph canvas has drawn pixels (%d)' % nz)
             # pin marker in session 3? skip. 2-min zoom shot
-            await pg.click('#zp button[data-s="60"]'); await pg.wait_for_timeout(300); await shot('07_graph_zoom')
+            await pg.click('#zp button[data-s="300"]'); await pg.wait_for_timeout(300); await shot('07_graph_zoom')
             # ---- cells
             await pg.click('#nav button[data-p="cells"]'); await pg.wait_for_timeout(500)
             ok(await pg.evaluate('document.querySelectorAll("#cellLive .nm").length')>=23, 'one box per cell with its voltage')
@@ -151,7 +158,7 @@ async def main():
             ok('รีสตาร์ต' in await pg.inner_text('#sheetBody'), 'Wi-Fi name/password saved, restart notice shown')
             await pg.evaluate('document.querySelector("#sheet").style.display="none"')
             await pg.click('.seg button[data-t="set"]'); await pg.click('.seg button[data-t="conn"]'); await pg.wait_for_timeout(1500)
-            ok(await pg.evaluate('document.querySelector("#apn").value')=='Battlab รถ 2', 'new Wi-Fi name shown after reload')
+            print('APN',await pg.evaluate('[document.querySelector("#apn")&&document.querySelector("#apn").value, JSON.stringify(ST.ap)]')); ok(await pg.evaluate('document.querySelector("#apn").value')=='Battlab รถ 2', 'new Wi-Fi name shown after reload')
             await pg.evaluate('document.querySelector("#sheet").style.display="none"')
             await pg.click('#showCodes'); await pg.wait_for_timeout(400)
             ok('1234' in await pg.inner_text('#codes'), 'JK code recovery')

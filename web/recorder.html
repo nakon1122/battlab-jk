@@ -41,7 +41,7 @@ button,input,select{font-family:inherit;color:inherit}
 .u{font-size:12px;color:#9AA6B5;font-weight:500}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:14px 10px}.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 8px}.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:17px}
-canvas.gc{display:block;width:100%;height:240px;background:#0F1217;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas.gc{display:block;width:100%;height:260px;background:#0F1217;border-radius:12px;touch-action:none;user-select:none;-webkit-user-select:none}
 .sw{width:56px;height:32px;border-radius:99px;border:0;position:relative;padding:0;background:#3A4352;flex:none;cursor:pointer}.sw i{position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#F2F4F7;transition:left .15s}.sw.on{background:#2E8F5A}.sw.on i{left:28px}
 .sheet{position:fixed;inset:0;background:#000000B8;display:flex;align-items:flex-end;justify-content:center;z-index:9}
 .sheet>div{width:100%;max-width:560px;background:#1A202B;border-top:1px solid #2F394A;border-radius:28px 28px 0 0;padding:22px 20px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;max-height:92vh;overflow:auto}
@@ -56,6 +56,11 @@ canvas.gc{display:block;width:100%;height:240px;background:#0F1217;border-radius
 .seg button{border:0;background:none;min-height:42px;border-radius:11px;font-weight:700;font-size:14px;color:#9AA6B5;cursor:pointer}.seg button.on{background:#232B38;color:#FFC61A}
 .pr{display:flex;align-items:center;justify-content:space-between;min-height:52px;background:#151922;border:1px solid #232B38;border-radius:14px;padding:0 14px;font-size:15px;font-weight:500;cursor:pointer;width:100%;text-align:left}
 .bar{height:8px;border-radius:99px;background:#232B38;margin:10px 0 6px;overflow:hidden;display:flex}.bar>i{display:block;height:100%}
+input[type=range]#gsl{-webkit-appearance:none;appearance:none;width:100%;height:36px;background:transparent;margin:0}
+#gsl::-webkit-slider-runnable-track{height:6px;border-radius:9px;background:linear-gradient(90deg,#FFC61A var(--p,0%),#232B38 var(--p,0%))}
+#gsl::-moz-range-track{height:6px;border-radius:9px;background:#232B38}#gsl::-moz-range-progress{height:6px;border-radius:9px;background:#FFC61A}
+#gsl::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#FFC61A;margin-top:-11px;box-shadow:0 0 0 6px #FFC61A33}
+#gsl::-moz-range-thumb{width:28px;height:28px;border:0;border-radius:50%;background:#FFC61A}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));background:#2A3341;border:1px solid #3A4658;color:#F2F4F7;border-radius:14px;padding:12px 16px;font-size:14px;z-index:20;max-width:90vw;display:none}
 </style>
 </head>
@@ -70,17 +75,23 @@ canvas.gc{display:block;width:100%;height:240px;background:#0F1217;border-radius
   <div class="row"><b style="font-size:20px">กราฟ</b><span class="chip" id="gsrc" style="color:#FFC61A">ยังไม่เลือก Session</span></div>
   <div class="cd" id="gempty" style="display:none"><div style="font-size:15px;line-height:1.6;color:#C9D2DE">ยังไม่มี Session ให้แสดง กด START ที่หน้าภาพรวม หรือเลือก Session จากหน้าประวัติ</div></div>
   <div id="gbody" style="display:none;flex-direction:column;gap:12px">
-   <div class="cd" style="padding:12px"><div id="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
-    <canvas id="gc" class="gc" aria-label="กราฟข้อมูลแบตเตอรี่ ลากนิ้วดูทีละจุด บีบสองนิ้วเพื่อซูม"></canvas>
-    <div class="row" style="margin-top:8px"><span class="lb" id="gwin"></span><span class="chip" id="gzl" style="color:#FFC61A"></span></div></div>
-   <div class="cd" style="padding:12px"><div class="row" style="margin-bottom:10px"><span class="lb">เลื่อนดูทีละจุด</span><b class="nm" id="gct" style="color:#FFC61A;font-size:16px"></b></div>
-    <div class="g4"><button class="bt" id="bm10" style="min-height:46px;padding:0" aria-label="ย้อน 10 จุด">«</button><button class="bt" id="bm1" style="min-height:46px;padding:0" aria-label="ย้อน 1 จุด">‹</button><button class="bt" id="bp1" style="min-height:46px;padding:0" aria-label="ไป 1 จุด">›</button><button class="bt" id="bp10" style="min-height:46px;padding:0" aria-label="ไป 10 จุด">»</button></div>
-    <div class="g4" id="zp" style="margin-top:10px"></div>
-    <div class="g2" style="gap:8px;margin-top:8px"><button class="bt" id="zo" style="min-height:44px">− ซูมออก</button><button class="bt" id="zi" style="min-height:44px">+ ซูมเข้า</button></div>
-    <canvas id="mm" style="display:block;width:100%;height:42px;margin-top:12px;touch-action:none;background:#0F1217;border-radius:8px" aria-label="แถบภาพรวม ลากเพื่อเลื่อนช่วง"></canvas>
-    <div class="row" style="margin-top:10px"><button class="bt o" id="gfollow" style="min-height:40px;font-size:13px">ติดตามค่าล่าสุด</button><span class="sm" id="gnote"></span></div></div>
-   <div class="cd"><div class="row"><span class="lb">ค่า ณ จุดที่เลือก</span><span class="sm nm" id="gidx"></span></div><div id="gro" style="margin-top:6px"></div></div>
-   <div class="cd" style="background:#0F1A1F;border-color:#1F4452;font-size:13px;line-height:1.75;color:#BFE9F5"><b style="color:#3DD6F5">วิธีใช้นิ้ว</b><br>☝ ลาก 1 นิ้ว = เลื่อนดูทีละจุด<br>✌ บีบ 2 นิ้ว = ซูมเข้า/ออก (กึ่งกลางนิ้วคือจุดที่ล็อกไว้)<br>แตะ 2 ครั้ง = กลับไปมองทั้ง Session</div>
+   <div id="gk" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"></div>
+   <div class="cd" style="padding:10px 12px 12px">
+    <div id="chips" style="display:none"></div>
+    <div class="row" style="margin-bottom:6px"><span class="lb" id="gname">กำลังไฟ</span><span class="sm" style="flex:1;margin-left:8px">แตะการ์ดด้านบนเพื่อเปลี่ยนกราฟ</span><span class="sm" id="gleg"></span></div>
+    <canvas id="gc" class="gc" aria-label="กราฟ ลากนิ้วดูทีละจุด บีบสองนิ้วเพื่อซูม"></canvas>
+    <div class="row" style="margin-top:8px"><span class="sm" id="ginfo"></span><span class="chip" id="gzl" style="color:#FFC61A"></span></div>
+   </div>
+   <div class="cd" style="padding:12px 14px">
+    <div class="row" style="margin-bottom:6px"><span class="lb">เลื่อนเวลา</span><span class="sm" id="gwin"></span></div>
+    <input type="range" id="gsl" min="0" max="1" value="0" step="1" aria-label="เลื่อนเวลา">
+    <div class="row sm" style="margin-top:2px"><span id="gs0">00:00</span><b class="nm" id="gct" style="color:#FFC61A;font-size:15px"></b><span id="gs1"></span></div>
+    <div class="g4" style="margin-top:10px"><button class="bt" id="bm10" style="min-height:46px;padding:0" aria-label="ย้อน 10 จุด">«</button><button class="bt" id="bm1" style="min-height:46px;padding:0" aria-label="ย้อน 1 จุด">‹</button><button class="bt" id="bp1" style="min-height:46px;padding:0" aria-label="ไป 1 จุด">›</button><button class="bt" id="bp10" style="min-height:46px;padding:0" aria-label="ไป 10 จุด">»</button></div>
+    <div class="lb" style="margin:12px 0 6px">ช่วงที่แสดงบนกราฟ</div>
+    <div class="g4" id="zp"></div>
+    <div class="row" style="margin-top:10px"><button class="bt o" id="gfollow" style="min-height:40px;font-size:13px">ติดตามค่าล่าสุด</button><span class="sm" id="gnote"></span></div>
+   </div>
+   <div class="sm" style="text-align:center;line-height:1.7">ลาก 1 นิ้วบนกราฟ = ดูทีละจุด · บีบ 2 นิ้ว = ซูม · แตะ 2 ครั้ง = ทั้ง Session</div>
   </div>
  </section>
  <!-- CELLS -->
@@ -397,6 +408,7 @@ Graph.prototype={
   for(var q=0;q<steps.length;q++){if(steps[q]/spanS*W>=56){st=steps[q];break}}
   var s0=this.start*D.rate,s1=(this.start+this.span)*D.rate,t;
   for(t=Math.ceil(s0/st)*st;t<=s1;t+=st){var px=this.xOf(t/D.rate);x.strokeStyle='#1B222D';x.beginPath();x.moveTo(px,pt);x.lineTo(px,H-pb);x.stroke()}
+  if(this.o.bands){var bw=Math.max(1.5,W/this.span+.6);x.fillStyle='rgba(74,222,128,.16)';for(var bi=i0;bi<=i1;bi++){if(D.W[bi]<-20)x.fillRect(this.xOf(bi)-bw/2,pt,bw,H-pt-pb)}}
   // markers (pins) and stale ranges
   for(var m=i0;m<=i1;m++){var f=D.fl[m];if(f&8){var mx=this.xOf(m);x.strokeStyle='#FF6B6B';x.lineWidth=1.5;x.beginPath();x.moveTo(mx,pt-4);x.lineTo(mx,H-pb);x.stroke();x.fillStyle='#FF6B6B';x.beginPath();x.moveTo(mx,pt-4);x.lineTo(mx+9,pt+1);x.lineTo(mx,pt+6);x.fill();x.lineWidth=1}
    if(f&4){x.fillStyle='rgba(255,255,255,.05)';var w1=Math.max(1,this.W/this.span);x.fillRect(this.xOf(m)-w1/2,pt,w1,H-pt-pb)}}
@@ -431,23 +443,20 @@ Graph.prototype={
   }
  }
 };
-var mmDown=false;
+var gMetric='W';
 function mountGraph(cnt){
  var cv=$('#gc');
- var act={W:true,A:true};
- if(G&&G.act)act=G.act;
- var old=G;
- G=new Graph(cv,{act:act,onChange:upd});
+ var act={};act[gMetric]=true;
+ G=new Graph(cv,{act:act,onChange:upd,bands:true});
  G.cur=Math.max(0,cnt-1);G.span=Math.max(1,cnt-1);G.start=0;G.clampView();
  if(ST&&ST.rec&&ST.id===gId){G.follow=true}
  window.G=G;
- function chips(){$('#chips').innerHTML=CH.map(function(c){var on=G.act[c.id];return'<button class="chip" data-c="'+c.id+'" style="min-height:36px;cursor:pointer;background:'+(on?'#2A2410':'#1C222D')+';color:'+(on?'#F2F4F7':'#9AA6B5')+';border-color:'+(on?c.color:'#2A3341')+'"><i class="dot" style="background:'+c.color+'"></i>'+c.name+' '+c.unit+'</button>'}).join('')+'<button class="chip" data-auto="1" style="min-height:36px;cursor:pointer;'+(G.auto?'color:#FFC61A;border-color:#FFC61A':'')+'">สเกลอัตโนมัติ</button>'}
- $('#chips').onclick=function(e){var b=e.target.closest('button');if(!b)return;if(b.dataset.auto)G.auto=!G.auto;else G.act[b.dataset.c]=!G.act[b.dataset.c];chips();G.draw();upd()};
+ function chips(){$('#chips').innerHTML=CH.map(function(c){var on=c.id===gMetric;return'<button class="chip" data-c="'+c.id+'" style="min-height:36px;cursor:pointer;background:'+(on?'#2A2410':'#1C222D')+';color:'+(on?'#F2F4F7':'#9AA6B5')+';border-color:'+(on?c.color:'#2A3341')+'"><i class="dot" style="background:'+c.color+'"></i>'+c.name+'</button>'}).join('')}
+ $('#chips').onclick=function(e){var b=e.target.closest('button');if(!b)return;gMetric=b.dataset.c;G.act={};G.act[gMetric]=true;chips();G.draw();upd()};
  var rate=D.rate;
- var pre=[['15 วิ',15],['1 นาที',60],['5 นาที',300],['ทั้งหมด',0]];
+ var pre=[['1 นาที',60],['5 นาที',300],['30 นาที',1800],['ทั้งหมด',0]];
  $('#zp').innerHTML=pre.map(function(p){return'<button class="bt" data-s="'+p[1]+'" style="min-height:42px;padding:0;font-size:14px">'+p[0]+'</button>'}).join('');
  $('#zp').onclick=function(e){var b=e.target.closest('button');if(!b)return;var s=+b.dataset.s;G.follow=false;G.span=s?s/rate:G.N-1;G.clampView();G.start=G.cur-G.span/2;G.clampView();G.changed()};
- $('#zi').onclick=function(){G.zoomAt(1.6,G.cur)};$('#zo').onclick=function(){G.zoomAt(1/1.6,G.cur)};
  [['bm10',-10],['bm1',-1],['bp1',1],['bp10',10]].forEach(function(p){
   var b=$('#'+p[0]),tm,iv;
   function step(){G.setCur(G.cur+p[1],true)}
@@ -455,47 +464,31 @@ function mountGraph(cnt){
   b.onpointerdown=function(){step();tm=setTimeout(function(){iv=setInterval(step,80)},380)};
   b.onpointerup=b.onpointerleave=b.onpointercancel=stop;
  });
+ var sl=$('#gsl');sl.oninput=function(){G.setCur(+sl.value,true)};
  var live=ST&&ST.rec&&ST.id===gId;
  $('#gfollow').style.display=live?'':'none';
  $('#gfollow').onclick=function(){G.follow=true;G.cur=G.N-1;G.start=G.N-1-G.span;G.clampView();G.changed()};
- var mm=$('#mm');
- function mmPos(e){var r=mm.getBoundingClientRect();G.follow=false;G.start=(e.clientX-r.left)/r.width*G.N-G.span/2;G.clampView();G.changed()}
- mm.onpointerdown=function(e){mmDown=true;try{mm.setPointerCapture(e.pointerId)}catch(x){}mmPos(e)};
- mm.onpointermove=function(e){if(mmDown)mmPos(e)};mm.onpointerup=mm.onpointercancel=function(){mmDown=false};
  chips();
  G.resize();G.draw();
 }
-function drawMini(){
- var mm=$('#mm');if(!mm||!G||!D.n)return;
- var r=mm.getBoundingClientRect(),w=r.width||340,h=r.height||42,dpr=window.devicePixelRatio||1;
- if(mm.width!==Math.round(w*dpr)){mm.width=Math.round(w*dpr);mm.height=Math.round(h*dpr)}
- var x=mm.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,w,h);
- var a=D.W,N=D.n,c=CH[0],lo=c.rlo,hi=c.rhi;if(hi-lo<1){hi=lo+1}
- x.strokeStyle='#5B6779';x.lineWidth=1.2;x.beginPath();
- for(var px=0;px<=w;px+=1){var ia=Math.floor(px/w*N),ib=Math.min(N-1,Math.max(ia,Math.floor((px+1)/w*N)-1)),s=0,k=0;for(var i=ia;i<=ib&&i<N;i++){s+=a[i];k++}var v=k?s/k:a[Math.min(N-1,ia)];var y=4+(1-(v-lo)/(hi-lo))*(h-8);px?x.lineTo(px,y):x.moveTo(px,y)}
- x.stroke();
- var sx=G.start/N*w,sw=Math.max(6,G.span/N*w);
- x.fillStyle='rgba(255,198,26,.16)';x.strokeStyle='#FFC61A';x.lineWidth=1.5;x.beginPath();if(x.roundRect)x.roundRect(sx,1,sw,h-2,7);else x.rect(sx,1,sw,h-2);x.fill();x.stroke();
- var cx=G.cur/N*w;x.strokeStyle='#F2F4F7';x.beginPath();x.moveTo(cx,2);x.lineTo(cx,h-2);x.stroke();
-}
+function drawMini(){}
 function upd(){
  if(!G||!D||!D.n)return;
- var N=D.n,r=D.rate,ws=G.start*r,we=(G.start+G.span)*r;
- $('#gwin').textContent='ช่วง '+dur2(ws)+' – '+dur2(we);
- var pps=G.W/G.span;
- $('#gzl').textContent=G.span>=N-2?'ทั้ง Session':(G.span<=90?'1 จุด = '+Math.round(pps)+' px':'ซูม '+((N-1)/G.span).toFixed(1)+'×');
- $('#gct').textContent=dur2(G.cur*r)+' · จุดที่ '+(G.cur+1);
- $('#gidx').textContent='#'+(G.cur+1)+' / '+N;
- var i=G.cur,h='';
- h=CH.filter(function(c){return G.act[c.id]}).map(function(c){var v=D[c.id][i],pv=D[c.id][Math.max(0,i-1)],dv=v-pv;return'<div class="row" style="min-height:38px;border-bottom:1px solid #1E2530"><span style="display:flex;align-items:center;gap:8px;font-size:14px"><i class="dot" style="background:'+c.color+'"></i>'+c.name+'</span><span><b class="nm" style="font-size:17px">'+v.toFixed(c.dec)+'</b> <span class="u">'+c.unit+'</span> <span class="sm nm" style="margin-left:6px;color:'+(dv>0?'#FF9C9C':dv<0?'#7FDCA0':'#9AA6B5')+'">'+(dv>=0?'+':'')+dv.toFixed(c.dec)+'</span></span></div>'}).join('');
+ var N=D.n,r=D.rate,i=G.cur;
+ var w=D.W[i],tm=D.start?fulldt(D.start+Math.round(i*r)).split(' · ')[1]:dur2(i*r);
+ var cards=[['กำลัง',Math.round(w).toLocaleString(),'W','#FFC61A','W'],['กระแส',D.A[i].toFixed(1),'A','#3DD6F5','A'],['แรงดัน',D.V[i].toFixed(1),'V','#B79CFF','V'],['SOC',D.S[i].toFixed(0),'%','#4ADE80','S'],['อุณหภูมิ',D.T[i].toFixed(1),'°C','#FF8A4C','T'],['เวลาที่ผ่านไป',dur2(i*r),'','#F2F4F7','']];
+ $('#gk').innerHTML=cards.map(function(c){var on=c[4]===gMetric;return'<div class="cd" data-m="'+c[4]+'" style="padding:10px 6px;text-align:center;cursor:pointer;'+(on?'border-color:'+c[3]:'')+'"><div class="lb" style="color:'+c[3]+'">'+c[0]+'</div><div class="nm" style="font-size:'+(c[4]?21:18)+'px;white-space:nowrap">'+c[1]+'<span class="sm"> '+c[2]+'</span></div>'+(c[4]?'':(D.start?'<div class="sm" style="font-size:11px">นาฬิกา '+tm+'</div>':''))+'</div>'}).join('');
+ $('#gk').onclick=function(e){var c=e.target.closest('[data-m]');if(!c||!c.dataset.m)return;gMetric=c.dataset.m;G.act={};G.act[gMetric]=true;$('#chips').querySelector('[data-c="'+gMetric+'"]').click()};
+ var ch=CH.filter(function(c){return c.id===gMetric})[0];$('#gname').textContent=ch.name+' ('+ch.unit+')';$('#gname').style.color=ch.color;
+ $('#gleg').innerHTML='<i style="display:inline-block;width:10px;height:10px;background:rgba(74,222,128,.35);border-radius:3px;vertical-align:-1px"></i> ช่วงชาร์จ';
  var cmin=1e9,cmax=0,cn=D.cn,o=i*cn;for(var k=0;k<cn;k++){var cv=D.cells[o+k];if(cv>50){if(cv<cmin)cmin=cv;if(cv>cmax)cmax=cv}}
- h+='<div class="row" style="min-height:38px;border-bottom:1px solid #1E2530"><span style="font-size:14px">Δ เซลล์</span><b class="nm">'+(cmax>=cmin&&cmax>0?(cmax-cmin):0)+' <span class="u">mV</span></b></div>';
- h+='<div class="row" style="min-height:38px"><span style="font-size:14px">อุณหภูมิ 1 / 2 / MOS</span><b class="nm">'+D.t1[i].toFixed(1)+' / '+D.t2[i].toFixed(1)+' / '+D.mos[i].toFixed(1)+'°</b></div>';
- var f=D.fl[i];if(f&12)h+='<div class="sm" style="margin-top:6px">'+(f&8?'📍 จุดที่ปักหมุดไว้ ':'')+(f&4?'· ข้อมูลค้าง (BMS หลุดชั่วคราว)':'')+'</div>';
- if(D.start)h+='<div class="sm" style="margin-top:6px">เวลา '+fulldt(D.start+Math.round(i*r)).split(' · ')[1]+'</div>';
- $('#gro').innerHTML=h;
+ var f=D.fl[i];
+ $('#ginfo').textContent='จุดที่ '+(i+1)+'/'+N+' · Δ เซลล์ '+(cmax>=cmin&&cmax>0?(cmax-cmin):0)+' mV'+(f&8?' · 📍 ปักหมุด':'')+(f&4?' · ข้อมูลค้าง':'');
+ $('#gzl').textContent=G.span>=N-2?'ทั้ง Session':(G.span<=90?'ทีละจุด':'ซูม '+((N-1)/G.span).toFixed(1)+'×');
+ $('#gwin').textContent='กราฟแสดง '+dur2(G.start*r)+' – '+dur2((G.start+G.span)*r);
+ var sl=$('#gsl');sl.max=Math.max(1,N-1);if(document.activeElement!==sl)sl.value=i;sl.style.setProperty('--p',(i/Math.max(1,N-1)*100).toFixed(2)+'%');
+ $('#gct').textContent=dur2(i*r);$('#gs1').textContent=dur2((N-1)*r);
  $('#gnote').textContent=G.follow?'กำลังตามค่าล่าสุด':'';
- drawMini();
 }
 
 /* ================= CELLS ================= */
@@ -685,7 +678,7 @@ function loadConn(){
   h+='<div class="cd"><span class="lb">บอร์ดและการบันทึก</span>'+[['Wi-Fi ของบอร์ด',(ST&&ST.ap&&ST.ap.ssid)||(ST&&ST.board)||'—'],['เวลาจริง',ST&&ST.t?fulldt(ST.t):'ยังไม่ได้ตั้ง'],['ประวัติพื้นหลัง',ST&&ST.cfg&&ST.cfg.bg?'เปิด · ทุก 1 นาที':'ปิด'],['พื้นที่เก็บข้อมูล',ST&&ST.fs?kb(ST.fs.used)+' / '+kb(ST.fs.total):'—'],['Firmware',(ST&&ST.fw)||'—']].map(function(x,i){return'<div class="row" style="min-height:44px;border-bottom:1px solid #1E2530"><span style="font-size:14px">'+x[0]+'</span><b style="font-size:14px;text-align:right">'+esc(x[1])+'</b></div>'}).join('')+'<div class="row" style="min-height:52px"><span style="font-size:15px">บันทึกประวัติพื้นหลัง</span><button class="sw'+(ST&&ST.cfg&&ST.cfg.bg?' on':'')+'" id="bgsw" aria-label="ประวัติพื้นหลัง"><i></i></button></div><a class="bt o" href="/classic" style="text-decoration:none;margin-top:6px">เปิดหน้าตั้งค่าเต็ม (Wi-Fi บ้าน / Cloud / อินเวอร์เตอร์)</a></div>';
   h+='<div class="cd" style="display:flex;flex-direction:column;gap:10px"><span class="lb">ชื่อและรหัสผ่าน Wi-Fi ของบอร์ด</span><div class="sm" style="font-size:13px;line-height:1.5">เปลี่ยนชื่อเพื่อไม่ให้ซ้ำกับบอร์ดตัวอื่น ใส่รหัสผ่านถ้าต้องการล็อก (เว้นว่าง = ไม่มีรหัสผ่าน) หลังบันทึกบอร์ดจะรีสตาร์ต แล้วต้องเชื่อม Wi-Fi ใหม่ด้วยชื่อใหม่</div><label for="apn" style="font-size:13px;color:#C9D2DE">ชื่อ Wi-Fi (สูงสุด 32 ไบต์ ≈ อังกฤษ 32 ตัว หรือ ไทยราว 10 ตัว)</label><input id="apn" class="inp" maxlength="32" value="'+esc((ST&&ST.ap&&ST.ap.ssid)||'')+'"><label for="appass" style="font-size:13px;color:#C9D2DE">รหัสผ่านใหม่ (8-63 ตัวอักษร ภาษาอังกฤษ/ตัวเลข)</label><input id="appass" class="inp" maxlength="63" autocomplete="off" placeholder="'+(ST&&ST.ap&&ST.ap.secured?'มีรหัสผ่านอยู่ — พิมพ์ใหม่เพื่อเปลี่ยน':'ไม่มีรหัสผ่าน')+'"><div class="g2" style="gap:8px"><button class="bt y" id="apsave">บันทึกและรีสตาร์ต</button><button class="bt o" id="apreset">คืนค่าเดิม</button></div>'+(ST&&ST.rec?'<div class="sm err">กำลังบันทึกอยู่ — กด STOP ก่อนจึงจะเปลี่ยนได้</div>':'')+'</div>';
   $('#bmsBody').innerHTML=h;
-  function apSend(body,msg){ask(msg,function(){api('/api/rec/wifi',body).then(function(r){if(r.ok)openSheet('<b style="font-size:19px">บันทึกแล้ว บอร์ดกำลังรีสตาร์ต</b><div style="font-size:15px;line-height:1.7">รอประมาณ 10 วินาที แล้วไปที่การตั้งค่า Wi-Fi ของมือถือ เชื่อมต่อกับชื่อ Wi-Fi ใหม่ จากนั้นเปิด <b>http://192.168.4.1</b> อีกครั้ง</div>');else toast(({ssid_len:'ชื่อต้องยาว 1-32 ไบต์ (อังกฤษ 1 ตัว = 1 ไบต์, ไทย 1 ตัว = 3 ไบต์)',pass_len:'รหัสผ่านต้องยาว 8-63 ตัวอักษร (หรือเว้นว่างถ้าไม่ต้องการรหัส)',pass_chars:'รหัสผ่านใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และสัญลักษณ์',recording:'กำลังบันทึกอยู่ กด STOP ก่อน'})[r.j.error]||errTxt(r.j),5000)})});}
+  function apSend(body,msg){ask(msg,function(){api('/api/rec/wifi',body).then(function(r){if(r.ok&&ST){ST.ap=body.reset?{ssid:'Battlab recorder',secured:false}:{ssid:body.ssid,secured:!!body.pass}}if(r.ok)openSheet('<b style="font-size:19px">บันทึกแล้ว บอร์ดกำลังรีสตาร์ต</b><div style="font-size:15px;line-height:1.7">รอประมาณ 10 วินาที แล้วไปที่การตั้งค่า Wi-Fi ของมือถือ เชื่อมต่อกับชื่อ Wi-Fi ใหม่ จากนั้นเปิด <b>http://192.168.4.1</b> อีกครั้ง</div>');else toast(({ssid_len:'ชื่อต้องยาว 1-32 ไบต์ (อังกฤษ 1 ตัว = 1 ไบต์, ไทย 1 ตัว = 3 ไบต์)',pass_len:'รหัสผ่านต้องยาว 8-63 ตัวอักษร (หรือเว้นว่างถ้าไม่ต้องการรหัส)',pass_chars:'รหัสผ่านใช้ได้เฉพาะภาษาอังกฤษ ตัวเลข และสัญลักษณ์',recording:'กำลังบันทึกอยู่ กด STOP ก่อน'})[r.j.error]||errTxt(r.j),5000)})});}
   $('#apsave').onclick=function(){var n=$('#apn').value.trim(),pw=$('#appass').value;var nb=new TextEncoder().encode(n).length;if(nb<1||nb>32){toast('ชื่อ Wi-Fi ยาว '+nb+' ไบต์ (ต้อง 1-32) ไทย 1 ตัว = 3 ไบต์ ลองใช้ชื่อสั้นลง หรือใช้ภาษาอังกฤษ',5500);return}var body={ssid:n,pass:pw};apSend(body,'บันทึกชื่อ Wi-Fi "'+n+'" '+(pw?'พร้อมรหัสผ่านใหม่':'แบบไม่มีรหัสผ่าน')+(!pw&&ST&&ST.ap&&ST.ap.secured?'\n(รหัสผ่านเดิมจะถูกลบ)':'')+' แล้วรีสตาร์ตบอร์ด?')};
   $('#apreset').onclick=function(){apSend({reset:true},'คืนเป็นชื่อ "Battlab recorder" ไม่มีรหัสผ่าน แล้วรีสตาร์ตบอร์ด?')};
   $('#auto').onclick=function(){api('/api/auto',{}).then(function(){toast('กำลังค้นหาและเชื่อมต่ออัตโนมัติ…');setTimeout(loadConn,4000)})};
