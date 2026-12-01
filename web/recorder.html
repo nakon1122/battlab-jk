@@ -78,7 +78,7 @@ input[type=range]#gsl{-webkit-appearance:none;appearance:none;width:100%;height:
    <div id="gk" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"></div>
    <div class="cd" style="padding:10px 12px 12px">
     <div id="chips" style="display:none"></div>
-    <div class="row" style="margin-bottom:6px"><span class="lb" id="gname">กำลังไฟ</span><span class="sm" style="flex:1;margin-left:8px">แตะการ์ดด้านบนเพื่อเปลี่ยนกราฟ</span><span class="sm" id="gleg"></span></div>
+    <div class="row" style="margin-bottom:6px"><span class="lb" id="gname" style="display:flex;flex-wrap:wrap;gap:4px 10px;text-transform:none"></span><span class="sm" id="gleg"></span></div>
     <canvas id="gc" class="gc" aria-label="กราฟ ลากนิ้วดูทีละจุด บีบสองนิ้วเพื่อซูม"></canvas>
     <div class="row" style="margin-top:8px"><span class="sm" id="ginfo"></span><span class="chip" id="gzl" style="color:#FFC61A"></span></div>
    </div>
@@ -91,7 +91,7 @@ input[type=range]#gsl{-webkit-appearance:none;appearance:none;width:100%;height:
     <div class="g4" id="zp"></div>
     <div class="row" style="margin-top:10px"><button class="bt o" id="gfollow" style="min-height:40px;font-size:13px">ติดตามค่าล่าสุด</button><span class="sm" id="gnote"></span></div>
    </div>
-   <div class="sm" style="text-align:center;line-height:1.7">ลาก 1 นิ้วบนกราฟ = ดูทีละจุด · บีบ 2 นิ้ว = ซูม · แตะ 2 ครั้ง = ทั้ง Session</div>
+   <div class="sm" style="text-align:center;line-height:1.7">แตะการ์ดด้านบนเพื่อเพิ่ม/เอาออกจากกราฟ (เลือกได้หลายค่าพร้อมกัน แต่ละเส้นมีสเกลของตัวเอง)<br>ลาก 1 นิ้วบนกราฟ = ดูทีละจุด · บีบ 2 นิ้ว = ซูม · แตะ 2 ครั้ง = ทั้ง Session</div>
   </div>
  </section>
  <!-- CELLS -->
@@ -263,7 +263,7 @@ function renderRec(el){
 
 /* ================= SESSION DATA ================= */
 var gId=0,gWant=0,G=null,D=null,gHdr=null,gLoading=false,gLiveBusy=false;
-function newData(h){return{W:[],A:[],V:[],S:[],T:[],t1:[],t2:[],mos:[],fl:[],cells:[],n:0,cn:h.cells,rate:h.rateMs/1000,start:h.startEpoch,name:h.name}}
+function newData(h){return{W:[],A:[],V:[],S:[],T:[],Dm:[],t1:[],t2:[],mos:[],fl:[],cells:[],n:0,cn:h.cells,rate:h.rateMs/1000,start:h.startEpoch,name:h.name}}
 function parseHdr(dv){
  var h={magic:dv.getUint32(0,true),cells:dv.getUint8(6),recSize:dv.getUint8(7),startEpoch:dv.getUint32(8,true),rateMs:dv.getUint32(12,true),count:dv.getUint32(16,true),durS:dv.getUint32(20,true),peakW:dv.getFloat32(24,true),peakA:dv.getFloat32(28,true),minV:dv.getFloat32(32,true),maxT:dv.getFloat32(36,true),ah:dv.getFloat32(40,true),wh:dv.getFloat32(44,true),maxDmv:dv.getUint16(48,true),s0:dv.getUint8(50),s1:dv.getUint8(51),state:dv.getUint8(5)};
  var b=new Uint8Array(dv.buffer,dv.byteOffset+52,76),n=0;while(n<76&&b[n])n++;
@@ -279,14 +279,15 @@ function appendRecs(buf,off,cnt,h){
   var t1=dv.getInt16(o+6,true)*.1,t2=dv.getInt16(o+8,true)*.1;
   D.t1.push(t1);D.t2.push(t2);D.mos.push(dv.getInt16(o+10,true)*.1);D.T.push(Math.max(t1,t2));
   D.fl.push(dv.getUint8(o+12));
-  for(var c=0;c<D.cn;c++)D.cells.push(dv.getUint16(o+14+2*c,true));
+  var cmn=1e9,cmx=0;for(var c=0;c<D.cn;c++){var cvv=dv.getUint16(o+14+2*c,true);D.cells.push(cvv);if(cvv>50){if(cvv<cmn)cmn=cvv;if(cvv>cmx)cmx=cvv}}
+  D.Dm.push(cmx>=cmn&&cmx>0?cmx-cmn:0);
   D.n++;
  }
 }
 function fetchData(id,from){
  return fetch('/api/rec/data?id='+id+'&from='+from,{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.arrayBuffer()});
 }
-var CH=[{id:'W',name:'กำลัง',unit:'W',color:'#FFC61A',dec:0},{id:'A',name:'กระแส',unit:'A',color:'#3DD6F5',dec:1},{id:'V',name:'แรงดัน',unit:'V',color:'#B79CFF',dec:2},{id:'S',name:'SOC',unit:'%',color:'#4ADE80',dec:1},{id:'T',name:'อุณหภูมิ',unit:'°C',color:'#FF8A4C',dec:1}];
+var CH=[{id:'W',name:'กำลัง',unit:'W',color:'#FFC61A',dec:0},{id:'A',name:'กระแส',unit:'A',color:'#3DD6F5',dec:1},{id:'V',name:'แรงดัน',unit:'V',color:'#B79CFF',dec:2},{id:'S',name:'SOC',unit:'%',color:'#4ADE80',dec:1},{id:'T',name:'อุณหภูมิ',unit:'°C',color:'#FF8A4C',dec:1},{id:'Dm',name:'Δ เซลล์',unit:'mV',color:'#F472B6',dec:0}];
 function calcRange(c,from){
  var a=D[c.id],lo=from?c.rlo:Infinity,hi=from?c.rhi:-Infinity;
  for(var i=from||0;i<a.length;i++){var v=a[i];if(v<lo)lo=v;if(v>hi)hi=v}
@@ -443,16 +444,15 @@ Graph.prototype={
   }
  }
 };
-var gMetric='W';
+var gSel={W:true};
 function mountGraph(cnt){
  var cv=$('#gc');
- var act={};act[gMetric]=true;
- G=new Graph(cv,{act:act,onChange:upd,bands:true});
+ G=new Graph(cv,{act:gSel,onChange:upd,bands:true});
  G.cur=Math.max(0,cnt-1);G.span=Math.max(1,cnt-1);G.start=0;G.clampView();
  if(ST&&ST.rec&&ST.id===gId){G.follow=true}
  window.G=G;
- function chips(){$('#chips').innerHTML=CH.map(function(c){var on=c.id===gMetric;return'<button class="chip" data-c="'+c.id+'" style="min-height:36px;cursor:pointer;background:'+(on?'#2A2410':'#1C222D')+';color:'+(on?'#F2F4F7':'#9AA6B5')+';border-color:'+(on?c.color:'#2A3341')+'"><i class="dot" style="background:'+c.color+'"></i>'+c.name+'</button>'}).join('')}
- $('#chips').onclick=function(e){var b=e.target.closest('button');if(!b)return;gMetric=b.dataset.c;G.act={};G.act[gMetric]=true;chips();G.draw();upd()};
+ function chips(){$('#chips').innerHTML=CH.map(function(c){var on=!!gSel[c.id];return'<button class="chip" data-c="'+c.id+'" style="min-height:36px;cursor:pointer;background:'+(on?'#2A2410':'#1C222D')+';color:'+(on?'#F2F4F7':'#9AA6B5')+';border-color:'+(on?c.color:'#2A3341')+'"><i class="dot" style="background:'+c.color+'"></i>'+c.name+'</button>'}).join('')}
+ $('#chips').onclick=function(){};
  var rate=D.rate;
  var pre=[['1 นาที',60],['5 นาที',300],['30 นาที',1800],['ทั้งหมด',0]];
  $('#zp').innerHTML=pre.map(function(p){return'<button class="bt" data-s="'+p[1]+'" style="min-height:42px;padding:0;font-size:14px">'+p[0]+'</button>'}).join('');
@@ -476,12 +476,13 @@ function upd(){
  if(!G||!D||!D.n)return;
  var N=D.n,r=D.rate,i=G.cur;
  var w=D.W[i],tm=D.start?fulldt(D.start+Math.round(i*r)).split(' · ')[1]:dur2(i*r);
- var cards=[['กำลัง',Math.round(w).toLocaleString(),'W','#FFC61A','W'],['กระแส',D.A[i].toFixed(1),'A','#3DD6F5','A'],['แรงดัน',D.V[i].toFixed(1),'V','#B79CFF','V'],['SOC',D.S[i].toFixed(0),'%','#4ADE80','S'],['อุณหภูมิ',D.T[i].toFixed(1),'°C','#FF8A4C','T'],['เวลาที่ผ่านไป',dur2(i*r),'','#F2F4F7','']];
- $('#gk').innerHTML=cards.map(function(c){var on=c[4]===gMetric;return'<div class="cd" data-m="'+c[4]+'" style="padding:10px 6px;text-align:center;cursor:pointer;'+(on?'border-color:'+c[3]:'')+'"><div class="lb" style="color:'+c[3]+'">'+c[0]+'</div><div class="nm" style="font-size:'+(c[4]?21:18)+'px;white-space:nowrap">'+c[1]+'<span class="sm"> '+c[2]+'</span></div>'+(c[4]?'':(D.start?'<div class="sm" style="font-size:11px">นาฬิกา '+tm+'</div>':''))+'</div>'}).join('');
- $('#gk').onclick=function(e){var c=e.target.closest('[data-m]');if(!c||!c.dataset.m)return;gMetric=c.dataset.m;G.act={};G.act[gMetric]=true;$('#chips').querySelector('[data-c="'+gMetric+'"]').click()};
- var ch=CH.filter(function(c){return c.id===gMetric})[0];$('#gname').textContent=ch.name+' ('+ch.unit+')';$('#gname').style.color=ch.color;
- $('#gleg').innerHTML='<i style="display:inline-block;width:10px;height:10px;background:rgba(74,222,128,.35);border-radius:3px;vertical-align:-1px"></i> ช่วงชาร์จ';
- var cmin=1e9,cmax=0,cn=D.cn,o=i*cn;for(var k=0;k<cn;k++){var cv=D.cells[o+k];if(cv>50){if(cv<cmin)cmin=cv;if(cv>cmax)cmax=cv}}
+ var cmin=1e9,cmax=0,cn=D.cn,o=i*cn;
+ var cards=[['กำลัง',Math.round(w).toLocaleString(),'W','#FFC61A','W'],['กระแส',D.A[i].toFixed(1),'A','#3DD6F5','A'],['แรงดัน',D.V[i].toFixed(1),'V','#B79CFF','V'],['SOC',D.S[i].toFixed(0),'%','#4ADE80','S'],['อุณหภูมิ',D.T[i].toFixed(1),'°C','#FF8A4C','T'],['Δ เซลล์',D.Dm[i],'mV','#F472B6','Dm'],['เวลาที่ผ่านไป',dur2(i*r),'','#F2F4F7','']];
+ $('#gk').innerHTML=cards.map(function(c){var on=c[4]&&gSel[c[4]],t=!c[4];return'<div class="cd" data-m="'+c[4]+'" style="padding:9px 4px;text-align:center;cursor:pointer;'+(t?'grid-column:span 2;':'')+(on?'border-color:'+c[3]+';background:#1B2030':'')+'"><div class="lb" style="color:'+c[3]+';font-size:10px">'+(on?'● ':'')+c[0]+'</div><div class="nm" style="font-size:'+(t?20:18)+'px;white-space:nowrap">'+c[1]+'<span class="sm" style="font-size:11px"> '+c[2]+'</span></div>'+(t&&D.start?'<div class="sm" style="font-size:11px">นาฬิกา '+tm+'</div>':'')+'</div>'}).join('');
+ $('#gk').onclick=function(e){var c=e.target.closest('[data-m]');if(!c||!c.dataset.m)return;var k=c.dataset.m;if(gSel[k]){var n=0;for(var q in gSel)if(gSel[q])n++;if(n<=1){toast('ต้องเลือกอย่างน้อย 1 ค่า');return}delete gSel[k]}else gSel[k]=true;G.act=gSel;G.draw();upd()};
+ var act=CH.filter(function(c){return gSel[c.id]});
+ $('#gname').innerHTML=act.map(function(c){return'<span style="color:'+c.color+';white-space:nowrap">● '+c.name+' '+c.unit+'</span>'}).join(' &nbsp;');
+for(var k=0;k<cn;k++){var cv=D.cells[o+k];if(cv>50){if(cv<cmin)cmin=cv;if(cv>cmax)cmax=cv}}
  var f=D.fl[i];
  $('#ginfo').textContent='จุดที่ '+(i+1)+'/'+N+' · Δ เซลล์ '+(cmax>=cmin&&cmax>0?(cmax-cmin):0)+' mV'+(f&8?' · 📍 ปักหมุด':'')+(f&4?' · ข้อมูลค้าง':'');
  $('#gzl').textContent=G.span>=N-2?'ทั้ง Session':(G.span<=90?'ทีละจุด':'ซูม '+((N-1)/G.span).toFixed(1)+'×');
