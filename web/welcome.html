@@ -22,7 +22,7 @@
 <script>
 (function(){try{fetch('/api/rec/state',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){
 var p=function(n){return(n<10?'0':'')+n};
-document.getElementById('bn').textContent='เชื่อมต่อ '+(s.board||'BATTLAB')+' สำเร็จ';
+document.getElementById('bn').textContent='เชื่อมต่อ '+((s.ap&&s.ap.ssid)||s.board||'BATTLAB')+' สำเร็จ';
 document.getElementById('s1').textContent=s.live?'ต่อแล้ว':s.linked?'รอข้อมูล':'ยังไม่ต่อ';
 var d=new Date(),el=document.getElementById('s2');el.textContent=p(d.getHours())+':'+p(d.getMinutes());
 document.getElementById('s3').textContent=s.fs?(s.fs.free/1048576).toFixed(1)+' MB':'—';

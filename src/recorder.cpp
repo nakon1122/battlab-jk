@@ -15,7 +15,24 @@
 namespace recorder {
 volatile uint8_t ledState = 0;
 
+static const char *DEF_SSID = "Battlab recorder";
+String apSsid() {
+  Preferences p;
+  p.begin("battlab-rec", true);
+  String v = p.getString("ap_ssid", DEF_SSID);
+  p.end();
+  return v.length() ? v : String(DEF_SSID);
+}
+String apPass() {
+  Preferences p;
+  p.begin("battlab-rec", true);
+  String v = p.getString("ap_pass", "");
+  p.end();
+  return v.length() >= 8 ? v : String("");
+}
+
 namespace {
+uint32_t restartAt = 0;
 
 // ---------- LittleFS adapter ----------
 struct LfsFile : rec::IFile {
@@ -294,6 +311,9 @@ void hState() {
     o["minV"] = a.minV > 1e8f ? 0.f : a.minV; o["maxD"] = a.maxD;
   }
   d["stoppedFull"] = store->stoppedFull();
+  JsonObject ap = d.createNestedObject("ap");
+  ap["ssid"] = apSsid();
+  ap["secured"] = apPass().length() > 0;
   JsonObject c = d.createNestedObject("cfg");
   c["rate"] = cfg.rate;
   c["bg"] = cfg.bg;
@@ -504,6 +524,27 @@ void hCfg() {
   cfgSave();
   W->send(200, "application/json", "{\"ok\":true}");
 }
+void hWifi() {
+  if (!guard()) return;
+  StaticJsonDocument<384> d;
+  if (!bodyJson(d)) { sendErr(400, "json"); return; }
+  if (store->recording()) { sendErr(409, "recording"); return; }
+  String ssid = d["ssid"] | "", pass = d["pass"] | "";
+  if (d["reset"] | false) { ssid = DEF_SSID; pass = ""; }
+  ssid.trim();
+  if (ssid.length() < 1 || ssid.length() > 32) { sendErr(400, "ssid_len"); return; }
+  if (pass.length() && (pass.length() < 8 || pass.length() > 63)) { sendErr(400, "pass_len"); return; }
+  for (size_t i = 0; i < pass.length(); i++)
+    if (pass[i] < 32 || pass[i] > 126) { sendErr(400, "pass_chars"); return; }
+  Preferences p;
+  p.begin("battlab-rec", false);
+  p.putString("ap_ssid", ssid);
+  p.putString("ap_pass", pass);
+  p.end();
+  W->send(200, "application/json", "{\"ok\":true,\"restart\":true}");
+  restartAt = millis() + 1500; // the hotspot restarts with the new name; the phone must rejoin
+  if (restartAt == 0) restartAt = 1;
+}
 void hTime() {
   if (!guard()) return;
   StaticJsonDocument<128> d;
@@ -556,6 +597,7 @@ void begin(WebServer &web, SnapFn snap, bool (*guardF)()) {
   web.on("/api/rec/delete", HTTP_POST, hDelete);
   web.on("/api/rec/cfg", HTTP_POST, hCfg);
   web.on("/api/rec/time", HTTP_POST, hTime);
+  web.on("/api/rec/wifi", HTTP_POST, hWifi);
   web.onNotFound(hNotFound);
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", IPAddress(192, 168, 4, 1));
@@ -563,6 +605,7 @@ void begin(WebServer &web, SnapFn snap, bool (*guardF)()) {
 
 void tick() {
   if (!store) return;
+  if (restartAt && int32_t(millis() - restartAt) >= 0) { store->flushNow(); delay(100); ESP.restart(); }
   dns.processNextRequest();
   button();
   serviceRec();

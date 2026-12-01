@@ -131,6 +131,17 @@ async def main():
             ok(await pg.evaluate('document.querySelectorAll("#bmsBody [data-d]").length')==3, 'show-all lists every device')
             await pg.click('#bmsBody [data-d]'); await pg.wait_for_timeout(300)
             ok('บันทึกอุปกรณ์แล้ว' in await pg.inner_text('#toast'), 'selecting a device is accepted (protocol AUTO)')
+            await pg.wait_for_timeout(4500)
+            await pg.fill('#apn', 'Battlab รถคันที่ 2 ยาวเกิน'); await pg.click('#apsave'); await pg.wait_for_timeout(400)
+            ok('ไบต์' in await pg.inner_text('#toast'), 'over-long Thai name caught in the browser')
+            await pg.fill('#apn', 'Battlab รถ 2'); await pg.fill('#appass', 'abc'); await pg.click('#apsave'); await pg.wait_for_timeout(500)
+            tt=await pg.inner_text('#toast'); print('TOAST',tt); ok('8-63' in tt, 'short Wi-Fi password rejected')
+            await pg.fill('#appass', 'secret1234'); await pg.click('#apsave'); await pg.wait_for_timeout(600)
+            ok('รีสตาร์ต' in await pg.inner_text('#sheetBody'), 'Wi-Fi name/password saved, restart notice shown')
+            await pg.evaluate('document.querySelector("#sheet").style.display="none"')
+            await pg.click('.seg button[data-t="set"]'); await pg.click('.seg button[data-t="conn"]'); await pg.wait_for_timeout(1500)
+            ok(await pg.evaluate('document.querySelector("#apn").value')=='Battlab รถ 2', 'new Wi-Fi name shown after reload')
+            await pg.evaluate('document.querySelector("#sheet").style.display="none"')
             await pg.click('#showCodes'); await pg.wait_for_timeout(400)
             ok('1234' in await pg.inner_text('#codes'), 'JK code recovery')
             await shot('13_connect')
@@ -147,7 +158,7 @@ async def main():
             await pg.goto(URL + 'welcome'); await pg.wait_for_timeout(800)
             ok('เปิดแดชบอร์ด' in await pg.inner_text('body'), 'welcome page')
             await shot('01_welcome')
-            real = [e for e in errs if 'favicon' not in e]
+            real = [e for e in errs if 'favicon' not in e and 'status of 400' not in e]  # 400 = the deliberately rejected short Wi-Fi password
             ok(not real, 'no console/page errors %s' % real[:3])
             await b.close()
     finally:

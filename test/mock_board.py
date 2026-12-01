@@ -59,7 +59,7 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/rec/state':
                 d = live(); d.update({'age': 300, 'v': 79.4, 'a': 38.4, 'w': 3050.0, 'soc': 78.0, 't1': 31.2, 't2': 29.8, 'mos': 38.5, 'chg': True, 'dsg': True, 'cap': 31, 'full': 40,
                     'cells': [3972 + (c - 10) * 2 + (6 if c == 13 else 0) for c in range(CELLS)], 't': int(time.time()) if S['timeset'] else 0, 'rec': S['rec'], 'fsok': True, 'stoppedFull': False,
-                    'cfg': {'rate': S['cfgrate'], 'bg': S['bg']}, 'fs': {'total': 10223616, 'used': 2300000, 'free': 7900000, 'secs': 9 * 3600}, 'up': 1234})
+                    'cfg': {'rate': S['cfgrate'], 'bg': S['bg']}, 'ap': S.get('ap', {'ssid': 'Battlab recorder', 'secured': False}), 'fs': {'total': 10223616, 'used': 2300000, 'free': 7900000, 'secs': 9 * 3600}, 'up': 1234})
                 if S['rec']:
                     n = int((time.time() - S['t0']) * 1000 / S['rate']) + 1; S['n'] = n
                     d.update({'id': S['id'], 'name': S['name'], 'n': n, 'rate': S['rate'], 'cellsn': CELLS, 'elapsed': n * S['rate'] // 1000,
@@ -104,6 +104,13 @@ class H(BaseHTTPRequestHandler):
             if p == '/api/rec/stop':
                 if S['rec']: S['sessions'][3] = dict(name=S['name'], n=S['n'], rate=S['rate'], epoch=int(S['t0']))
                 S['rec'] = False; return self.send(200, {'ok': True})
+            if p == '/api/rec/wifi':
+                if S['rec']: return self.send(409, {'error': 'recording'})
+                if b.get('reset'): S['ap'] = {'ssid': 'Battlab recorder', 'secured': False}; return self.send(200, {'ok': True, 'restart': True})
+                n = (b.get('ssid') or '').strip(); pw = b.get('pass') or ''
+                if not 1 <= len(n.encode()) <= 32: return self.send(400, {'error': 'ssid_len'})
+                if pw and not 8 <= len(pw) <= 63: return self.send(400, {'error': 'pass_len'})
+                S['ap'] = {'ssid': n, 'secured': bool(pw)}; return self.send(200, {'ok': True, 'restart': True})
             if p == '/api/rec/time': S['timeset'] = 1; return self.send(200, {'ok': True})
             if p == '/api/rec/cfg':
                 if 'rate' in b: S['cfgrate'] = b['rate']

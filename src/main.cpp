@@ -1836,7 +1836,7 @@ static void recSnap(recorder::Live &L) {
   L.s = shared.sample;
   L.rssi = shared.rssi;
   strncpy(L.model, shared.model.c_str(), sizeof L.model - 1);
-  strncpy(L.board, "Battlab recorder", sizeof L.board - 1);
+  strncpy(L.board, recorder::apSsid().c_str(), sizeof L.board - 1);
   strncpy(L.fw, BATTLAB_FW, sizeof L.fw - 1);
 }
 #endif
@@ -1964,7 +1964,8 @@ static void wifiApply() {
     WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
                       IPAddress(255, 255, 255, 0));
 #ifdef BATTLAB_RECORDER
-    WiFi.softAP("Battlab recorder"); // fixed hotspot name for the recorder build
+    { String as = recorder::apSsid(), ap = recorder::apPass(); // name/password set from the recorder web page
+      WiFi.softAP(as.c_str(), ap.length() ? ap.c_str() : nullptr); }
 #else
     WiFi.softAP(devName.c_str());
 #endif

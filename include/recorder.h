@@ -20,5 +20,8 @@ typedef void (*SnapFn)(Live &);
 void begin(WebServer &web, SnapFn snap, bool (*guard)());
 // call from loop() as often as possible
 void tick();
+// hotspot name / password (NVS "battlab-rec"); empty password = open network
+String apSsid();
+String apPass();
 extern volatile uint8_t ledState; // 0 idle, 1 recording
 }
