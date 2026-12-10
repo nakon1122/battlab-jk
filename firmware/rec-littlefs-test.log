@@ -1,0 +1,5 @@
+normal session + live polling: ok
+power cuts: 143 cut points tested, all recovered
+70 sessions / delete / restart: ok
+edge cases: ok
+rec_lfs_test: all passed (0)
