@@ -542,7 +542,7 @@ function loadHist(){
  el.innerHTML='<div class="row"><b style="font-size:20px">ประวัติ</b><span class="chip" id="hcnt">…</span></div><div class="cd" id="hfs"></div><div id="hl"></div><div class="cd" style="border-style:dashed;border-color:#2A5E73" id="hbg"></div>';
  api('/api/rec/list').then(function(r){
   HIST=r.j.sessions||[];
-  $('#hcnt').textContent=HIST.length+' Session';
+  var tot=r.j.total||HIST.length;$('#hcnt').textContent=tot+' Session'+(tot>HIST.length?' (แสดงล่าสุด '+HIST.length+')':'');
   var tot=ST&&ST.fs?ST.fs.total:0,used=ST&&ST.fs?ST.fs.used:0,ss=0;HIST.forEach(function(s){ss+=s.size});
   var bgb=((r.j.bg&&r.j.bg.n)||0)*16;
   $('#hfs').innerHTML=tot?'<div class="row"><span class="lb">พื้นที่ว่าง</span><b class="nm" style="font-size:13px">'+kb(Math.max(0,tot-used))+'</b></div><div class="bar"><i style="width:'+(ss*100/tot).toFixed(1)+'%;background:#FFC61A"></i><i style="width:'+(bgb*100/tot).toFixed(1)+'%;background:#3DD6F5"></i></div><div class="sm" style="display:flex;gap:14px;flex-wrap:wrap"><span>■ Session '+kb(ss)+'</span><span>■ พื้นหลัง '+kb(bgb)+'</span></div>':'';

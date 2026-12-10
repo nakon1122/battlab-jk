@@ -38,6 +38,7 @@ constexpr uint32_t MIN_START_FREE = 400u * 1024u; // refuse START below this
 constexpr uint32_t MIN_RUN_FREE = 120u * 1024u;   // stop gracefully below this
 constexpr uint32_t BG_CAP_RECS = 5040;            // 3.5 days per file at 1/min (two files)
 constexpr uint32_t HDR_EVERY_S = 300;
+constexpr int MAX_FILES = 1000; // directory scan limit (sessions are numbered 1..9999)
 
 class Store {
 public:
@@ -47,14 +48,15 @@ public:
   // scan existing files, recover sessions that were open when power was lost
   void begin() {
     nextId = 1;
-    char names[40][24];
-    int n = fs.list("s", names, 40);
+    char (*names)[24] = new char[MAX_FILES][24];
+    int n = fs.list("s", names, MAX_FILES);
     for (int i = 0; i < n; i++) {
       unsigned id = 0;
       if (!parseName(names[i], id)) continue;
       if (id >= nextId) nextId = uint16_t(id + 1);
       recoverOne(uint16_t(id));
     }
+    delete[] names;
     bgInit();
   }
 
@@ -84,6 +86,8 @@ public:
     uint16_t id = nextId;
     char path[24];
     pathFor(path, sizeof path, id);
+    while (fs.exists(path) && id < 9999) { id++; pathFor(path, sizeof path, id); } // never overwrite a session
+    if (fs.exists(path)) return 3;
     IFile *f = fs.open(path, 'w');
     if (!f) return 3;
     initHeader(ch, name, cells, rateMs, epoch);
@@ -129,20 +133,34 @@ public:
       char path[24];
       pathFor(path, sizeof path, curId);
       fs.remove(path);
+      metaPath(path, sizeof path, curId);
+      fs.remove(path);
     }
   }
 
+  void endRead() {}
+  int sessionCount() {
+    char (*names)[24] = new char[MAX_FILES][24];
+    int n = fs.list("s", names, MAX_FILES), c = 0;
+    for (int i = 0; i < n; i++) { unsigned id; if (parseName(names[i], id)) c++; }
+    delete[] names;
+    return c;
+  }
+  uint32_t flushEveryN() const { return flushEvery; }
   // write buffered records to flash (before the web UI reads the live file)
   void flushNow() {
     if (cur) flushBuf();
   }
 
   int list(SessInfo *out, int maxn) {
-    char names[40][24];
-    int n = fs.list("s", names, 40), k = 0;
-    for (int i = 0; i < n && k < maxn; i++) {
-      unsigned id = 0;
-      if (!parseName(names[i], id)) continue;
+    char (*names)[24] = new char[MAX_FILES][24];
+    int n = fs.list("s", names, MAX_FILES), m = 0, k = 0;
+    uint16_t *ids = new uint16_t[n > 0 ? n : 1];
+    for (int i = 0; i < n; i++) { unsigned id = 0; if (parseName(names[i], id) && id > 0 && id < 65535) ids[m++] = uint16_t(id); }
+    delete[] names;
+    for (int i = 1; i < m; i++) { uint16_t t = ids[i]; int j = i - 1; while (j >= 0 && ids[j] < t) { ids[j + 1] = ids[j]; j--; } ids[j + 1] = t; } // newest first
+    for (int i = 0; i < m && k < maxn; i++) {
+      unsigned id = ids[i];
       char path[24];
       pathFor(path, sizeof path, uint16_t(id));
       IFile *f = fs.open(path, 'r');
@@ -161,10 +179,7 @@ public:
       if (si.active) { si.h.count = ch.count; si.h.durS = uint32_t((uint64_t(ch.count) * ch.rateMs) / 1000); acc_.toHeader(si.h); }
       out[k++] = si;
     }
-    // newest first
-    for (int i = 0; i < k; i++)
-      for (int j = i + 1; j < k; j++)
-        if (out[j].id > out[i].id) { SessInfo t = out[i]; out[i] = out[j]; out[j] = t; }
+    delete[] ids;
     return k;
   }
 

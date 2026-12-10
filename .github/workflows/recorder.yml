@@ -19,6 +19,9 @@ jobs:
         run: |
           mkdir -p out
           g++ -std=gnu++11 -Wall -Iinclude -o rec_test test/rec_core_test.cpp && ./rec_test | tee out/rec-core-test.log
+          git clone -q --depth 1 --branch v2.5.1 https://github.com/littlefs-project/littlefs /tmp/lfs
+          gcc -O1 -c -I/tmp/lfs -DLFS_NO_DEBUG -DLFS_NO_WARN /tmp/lfs/lfs.c -o /tmp/lfs.o && gcc -O1 -c -I/tmp/lfs /tmp/lfs/lfs_util.c -o /tmp/lfs_util.o
+          g++ -std=gnu++11 -O1 -Iinclude -I/tmp/lfs test/rec_lfs_test.cpp /tmp/lfs.o /tmp/lfs_util.o -o rec_lfs_test && ./rec_lfs_test | tee out/rec-littlefs-test.log
       - name: Embed the web UI into the firmware
         run: python tools/embed_rec_ui.py
       - name: Web UI test (mock board, real touch gestures)

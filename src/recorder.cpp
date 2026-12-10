@@ -69,8 +69,15 @@ struct LfsFs : rec::IFs {
     root.close();
     return n;
   }
-  uint64_t total() override { return LittleFS.totalBytes(); }
-  uint64_t used() override { return LittleFS.usedBytes(); }
+  // LittleFS.usedBytes() walks the whole file system (slow with MBs of data): cache it
+  uint64_t tot = 0, use = 0;
+  uint32_t useAt = 0;
+  uint64_t total() override { if (!tot) tot = LittleFS.totalBytes(); return tot; }
+  uint64_t used() override {
+    if (!useAt || millis() - useAt > 15000) { use = LittleFS.usedBytes(); useAt = millis(); if (!useAt) useAt = 1; }
+    return use;
+  }
+  void dirty() { useAt = 0; }
 };
 
 LfsFs gfs;
@@ -88,7 +95,7 @@ bool fsOk = false;
 uint32_t gBootMs = 0;
 
 // static buffers: the loop task has a small stack
-rec::SessInfo gList[40];
+rec::SessInfo gList[200];
 uint8_t gBuf[2048];
 char gLine[600];
 
@@ -131,9 +138,7 @@ void fillPoint(const Live &L, uint8_t cells, rec::Point &p) {
   p.v = L.s.voltage; p.a = -L.s.current; p.soc = L.s.soc; // BMS: + = charging; stored: + = discharging
   p.t1 = L.s.temp1; p.t2 = L.s.temp2; p.mos = L.s.mos;
   p.flags = (L.s.charge ? rec::F_CHG : 0) | (L.s.discharge ? rec::F_DSG : 0);
-  p.n = 0;
-  for (int i = 0; i < 32 && p.n < cells; i++)
-    if (L.s.cells[i] > 0.05f) p.cells[p.n++] = L.s.cells[i];
+  for (int i = 0; i < 32 && i < cells; i++) p.cells[i] = L.s.cells[i] > 0.05f ? L.s.cells[i] : 0.f;
   p.n = cells;
 }
 bool liveOk(const Live &L) { return L.linked && L.have && L.ageMs < 5000; }
@@ -199,7 +204,10 @@ int startRec(const char *nameIn, uint32_t rate) {
     strncpy(name, nm.c_str(), sizeof name - 1);
     name[sizeof name - 1] = 0;
   }
-  uint8_t cells = uint8_t(L.s.count < 1 ? 1 : (L.s.count > 32 ? 32 : L.s.count));
+  int live = 0;
+  for (int i = 0; i < 32; i++) if (L.s.cells[i] > 0.05f) live = i + 1; // highest cell that reports a voltage
+  int want = L.s.count > live ? L.s.count : live;
+  uint8_t cells = uint8_t(want < 1 ? 1 : (want > 32 ? 32 : want));
   int r = store->start(name, rate, cells, epochNow());
   if (r == 2) return 3;
   if (r != 0) return 4;
@@ -212,6 +220,7 @@ int startRec(const char *nameIn, uint32_t rate) {
 }
 void stopRec() {
   if (!store->recording()) return;
+  gfs.dirty();
   store->stop();
   ledState = 0;
 }
@@ -317,7 +326,7 @@ void hState() {
   JsonObject c = d.createNestedObject("cfg");
   c["rate"] = cfg.rate;
   c["bg"] = cfg.bg;
-  uint64_t tot = LittleFS.totalBytes(), use = LittleFS.usedBytes();
+  uint64_t tot = gfs.total(), use = gfs.used();
   JsonObject f = d.createNestedObject("fs");
   f["total"] = uint32_t(tot);
   f["used"] = uint32_t(use);
@@ -330,30 +339,48 @@ void hState() {
   d["up"] = millis() / 1000;
   sendJson(200, d);
 }
+// JSON-escape a session name (UTF-8 passes through)
+void jsonStr(String &o, const char *t) {
+  o += '"';
+  for (const char *p = t; *p; p++) {
+    char c = *p;
+    if (c == '"' || c == '\\') { o += '\\'; o += c; }
+    else if (uint8_t(c) < 0x20) o += ' ';
+    else o += c;
+  }
+  o += '"';
+}
+// streamed (no big JSON buffer): up to 200 newest sessions
 void hList() {
   if (!guard()) return;
-  int n = store->list(gList, 40);
-  DynamicJsonDocument d(14336);
-  JsonArray a = d.createNestedArray("sessions");
+  int n = store->list(gList, 200);
+  W->setContentLength(CONTENT_LENGTH_UNKNOWN);
+  W->sendHeader("Cache-Control", "no-store");
+  W->send(200, "application/json", "");
+  String o;
+  o.reserve(1400);
+  o = "{\"sessions\":[";
+  char t[360];
   for (int i = 0; i < n; i++) {
-    const rec::SessInfo &s = gList[i];
-    JsonObject o = a.createNestedObject();
-    o["id"] = s.id;
-    o["name"] = s.h.name;
-    o["t"] = s.h.startEpoch;
-    o["rate"] = s.h.rateMs;
-    o["n"] = s.h.count;
-    o["dur"] = s.h.durS;
-    o["cells"] = s.h.cells;
-    o["size"] = uint32_t(s.fileSize);
-    o["st"] = s.active ? 3 : s.h.state;
-    o["ah"] = s.h.ah; o["wh"] = s.h.wh; o["pw"] = s.h.peakW; o["pa"] = s.h.peakA;
-    o["minv"] = s.h.minV; o["maxt"] = s.h.maxT; o["dmv"] = s.h.maxDmv;
-    o["s0"] = s.h.socStart; o["s1"] = s.h.socEnd;
+    const rec::SessInfo &x = gList[i];
+    if (i) o += ',';
+    o += "{\"name\":";
+    jsonStr(o, x.h.name);
+    snprintf(t, sizeof t,
+             ",\"id\":%u,\"t\":%lu,\"rate\":%lu,\"n\":%lu,\"dur\":%lu,\"cells\":%u,\"size\":%lu,\"st\":%u,"
+             "\"ah\":%.3f,\"wh\":%.1f,\"pw\":%.1f,\"pa\":%.2f,\"minv\":%.2f,\"maxt\":%.1f,\"dmv\":%u,\"s0\":%u,\"s1\":%u}",
+             unsigned(x.id), (unsigned long)x.h.startEpoch, (unsigned long)x.h.rateMs, (unsigned long)x.h.count,
+             (unsigned long)x.h.durS, unsigned(x.h.cells), (unsigned long)x.fileSize, unsigned(x.active ? 3 : x.h.state),
+             double(x.h.ah), double(x.h.wh), double(x.h.peakW), double(x.h.peakA),
+             double(x.h.minV > 1e6f ? 0.f : x.h.minV), double(x.h.maxT < -1e6f ? 0.f : x.h.maxT),
+             unsigned(x.h.maxDmv), unsigned(x.h.socStart), unsigned(x.h.socEnd));
+    o += t;
+    if (o.length() > 1100) { W->sendContent(o); o = ""; serviceRec(); }
   }
-  JsonObject b = d.createNestedObject("bg");
-  b["n"] = store->bgCount();
-  sendJson(200, d);
+  snprintf(t, sizeof t, "],\"total\":%d,\"bg\":{\"n\":%lu}}", store->sessionCount(), (unsigned long)store->bgCount());
+  o += t;
+  W->sendContent(o);
+  W->sendContent("");
 }
 
 bool idArg(uint16_t &id) {
@@ -513,6 +540,7 @@ void hDelete() {
   StaticJsonDocument<128> d;
   if (!bodyJson(d) || !d["id"].is<int>()) { sendErr(400, "json"); return; }
   if (!store->remove(uint16_t(d["id"].as<int>()))) { sendErr(409, "busy_or_missing"); return; }
+  gfs.dirty();
   W->send(200, "application/json", "{\"ok\":true}");
 }
 void hCfg() {
