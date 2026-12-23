@@ -1643,7 +1643,8 @@ static const DevSum *homeBank(const Model &m, float v, float soc) { // the batte
 static String etaText(const DevSum &d) { // "Full in ..." / "Lasts ..."
   if (std::isnan(d.cap) || std::isnan(d.i)) return "";
   if (d.i > .3f && d.soc > 3 && d.soc < 99.5f) return String(T("Full in ", "เต็มใน ")) + hm((d.cap / (d.soc / 100) - d.cap) / d.i);
-  if (d.i < -.3f && d.cap / -d.i < 100) return String(T("Lasts ", "ใช้ได้อีก ")) + hm(d.cap / -d.i);
+  if (d.i < -.3f && d.cap / -d.i >= 100) return T("Lasts over 4 days", "ใช้ได้อีกเกิน 4 วัน");
+  if (d.i < -.3f) return String(T("Lasts ", "ใช้ได้อีก ")) + hm(d.cap / -d.i);
   return "";
 }
 static void invHome(const Model &m, const DevSum &d, bool force) {
