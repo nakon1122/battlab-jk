@@ -16,7 +16,7 @@ for n in ('', '_DAY'): shutil.copy(R / f'assets/screens/ALL_SCREENS_CLOUDSCREEN{
 z = zipfile.ZipFile(C)
 (D / 'tools/esptool.exe').write_bytes(z.read('esptool-win64/esptool.exe')); (D / 'tools/esptool-LICENSE.txt').write_bytes(z.read('esptool-win64/LICENSE'))
 (D / 'tools/esptool-SOURCE.txt').write_text('esptool 4.8.1 by Espressif Systems, GPL-2.0-or-later\r\nhttps://github.com/espressif/esptool/tree/v4.8.1\r\n')
-p = out / f'BATTLAB_v{ver}_READY_TO_FLASH.zip'
+p = out / f'BATTLAB_v{ver}_FLASH_NO_PYTHON.zip'
 with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as o:
     for f in sorted(D.rglob('*')):
         if f.is_file(): o.write(f, f.relative_to(out))
