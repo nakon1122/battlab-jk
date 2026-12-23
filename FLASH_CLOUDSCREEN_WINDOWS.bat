@@ -14,7 +14,7 @@ if not defined BATT_COM exit /b 1
 py -3.11 -m esptool --chip esp32 --port "%BATT_COM%" --baud 460800 write_flash 0x0 firmware\BATTLAB_CLOUDSCREEN_INSTALL.bin
 if errorlevel 1 goto failed
 echo SUCCESS. Set Wi-Fi on the screen, then add the pair code on the website.
-echo Website: https://nakon1122.github.io/battlab-cloud/
+echo Website: https://batterycloud.battlab.net/
 pause
 exit /b 0
 :failed
