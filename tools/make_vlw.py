@@ -1,45 +1,76 @@
-# Build anti-aliased VLW fonts (LovyanGFX smooth fonts) from Inter for the Cloud Screen.
+# Build anti-aliased VLW fonts (LovyanGFX smooth fonts) from Kanit (SIL OFL 1.1) for the Cloud Screen.
 # Output: include/ui_fonts.h  (const uint8_t arrays in flash)
+# Thai needs marks at other heights / positions (tone over an upper vowel, marks after a tall letter).
+# Those shapes are cut out of properly shaped text and stored in the private range U+F700..;
+# thai() in src/viewer/viewer.cpp picks them while drawing.
 from pathlib import Path
 import struct
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
-INTER = str(ROOT / 'assets/fonts') + '/'
-ASCII = ''.join(chr(c) for c in range(0x21, 0x7F)) + '°·Δ'
+KANIT = str(ROOT / 'assets/fonts') + '/Kanit-'
+ASCII = ''.join(chr(c) for c in range(0x21, 0x7F)) + '°·Δ×–…'
+THAI = ''.join(chr(c) for c in list(range(0x0E01, 0x0E3A)) + [0x0E3F] + list(range(0x0E40, 0x0E4E)))
 DIGITS = '0123456789%.-+:'
-FONTS = [  # name, file, px, charset
-    ('R15', 'Inter-Regular.otf', 15, ASCII),
-    ('S15', 'Inter-SemiBold.otf', 15, ASCII),
-    ('S12', 'Inter-SemiBold.otf', 12, ASCII),
-    ('R19', 'Inter-Regular.otf', 19, ASCII),
-    ('B19', 'Inter-Bold.otf', 19, ASCII),
-    ('B27', 'InterDisplay-Bold.otf', 27, ASCII),
-    ('B36', 'InterDisplay-Bold.otf', 36, ASCII),
-    ('B84', 'InterDisplay-Bold.otf', 84, DIGITS),
+FONTS = [  # name, face, px, charset, thai
+    ('R15', 'Regular', 15, ASCII, True),
+    ('S15', 'Medium', 15, ASCII, True),
+    ('S12', 'Regular', 13, ASCII, True),
+    ('R19', 'Light', 19, ASCII, False),
+    ('B19', 'Regular', 18, ASCII, True),
+    ('B27', 'Light', 27, ASCII, False),
+    ('B36', 'Light', 36, ASCII, False),
+    ('B84', 'ExtraLight', 78, DIGITS, False),
 ]
+TONES, UPPER = '่้๊๋์', 'ิีึืั็ํ'
+def ink(im): return im.getbbox()
 
-def vlw(path, px, chars):
-    f = ImageFont.truetype(path, px)
-    glyphs = []
-    for ch in sorted(set(chars), key=ord):
-        x0, y0, x1, y1 = f.getbbox(ch, anchor='ls')
-        w, h = max(0, x1 - x0), max(0, y1 - y0)
-        im = Image.new('L', (max(1, w), max(1, h)), 0)
-        if w and h: ImageDraw.Draw(im).text((-x0, -y0), ch, font=f, fill=255, anchor='ls')
-        adv = int(round(f.getlength(ch)))
-        glyphs.append((ord(ch), h, w, adv, -y0, x0, im.tobytes() if w and h else b''))
+def glyph(f, ch):
+    x0, y0, x1, y1 = f.getbbox(ch, anchor='ls')
+    w, h = max(0, x1 - x0), max(0, y1 - y0)
+    im = Image.new('L', (max(1, w), max(1, h)), 0)
+    if w and h: ImageDraw.Draw(im).text((-x0, -y0), ch, font=f, fill=255, anchor='ls')
+    b = im.getbbox()
+    if not b: return (0, 0, int(round(f.getlength(ch))), 0, 0, b'')
+    im = im.crop(b); x0 += b[0]; y0 += b[1]
+    return (im.height, im.width, int(round(f.getlength(ch))), -y0, x0, im.tobytes())
+
+def cut(fr, base, full, adv=0, keep=False):
+    """the part of `full` that `base` does not have, placed relative to the end of `base` (its advance)"""
+    S = 160; pen = int(round(fr.getlength(base[0])))
+    a, b = Image.new('L', (S * 2, S * 2), 0), Image.new('L', (S * 2, S * 2), 0)
+    ImageDraw.Draw(a).text((40, S), base, font=fr, fill=255, anchor='ls'); ImageDraw.Draw(b).text((40, S), full, font=fr, fill=255, anchor='ls')
+    if not keep:
+        pa, pb = a.load(), b.load()
+        for y in range(S * 2):
+            for x in range(S * 2):
+                if pa[x, y] and abs(pa[x, y] - pb[x, y]) < 90: pb[x, y] = 0
+    q = b.getbbox(); im = b.crop(q)
+    return (im.height, im.width, adv, S - q[1], q[0] - 40 - (0 if keep else pen), im.tobytes())
+
+def vlw(face, px, chars, thai):
+    path = KANIT + face + '.ttf'
+    f = ImageFont.truetype(path, px, layout_engine=ImageFont.Layout.BASIC)
+    fr = ImageFont.truetype(path, px, layout_engine=ImageFont.Layout.RAQM)
+    G = {ord(c): glyph(f, c) for c in set(chars + (THAI if thai else ''))}
+    if thai:
+        for i, t in enumerate(TONES):
+            G[0xF700 + i] = cut(fr, 'กี', 'กี' + t); G[0xF708 + i] = cut(fr, 'ป', 'ป' + t); G[0xF710 + i] = cut(fr, 'ปี', 'ปี' + t)
+        for i, v in enumerate(UPPER): G[0xF718 + i] = cut(fr, 'ป', 'ป' + v)
+        for i, v in enumerate('ุู'): G[0xF720 + i] = cut(fr, 'ฎ', 'ฎ' + v)
+        for i, v in enumerate(('ญุ', 'ญู', 'ฐุ', 'ฐู')): G[0xF724 + i] = cut(fr, v[0], v, int(round(fr.getlength(v[0]))), True)
     asc = -f.getbbox('d', anchor='ls')[1] if 'd' in chars else -f.getbbox('8', anchor='ls')[1]
     desc = f.getbbox('p', anchor='ls')[3] if 'p' in chars else 0
-    out = struct.pack('>6i', len(glyphs), 11, px, 0, asc, desc)
-    for u, h, w, adv, dy, dx, _ in glyphs: out += struct.pack('>7i', u, h, w, adv, dy, dx, 0)
-    for g in glyphs: out += g[6]
+    out = struct.pack('>6i', len(G), 11, px, 0, asc, desc)
+    ks = sorted(G)
+    for u in ks: h, w, adv, dy, dx, _ = G[u]; out += struct.pack('>7i', u, h, w, adv, dy, dx, 0)
+    for u in ks: out += G[u][5]
     return out
 
-lines = ['// Generated by tools/make_vlw.py from Inter (SIL Open Font License 1.1). Do not edit.', '#pragma once', '#include <stdint.h>']
+lines = ['// Generated by tools/make_vlw.py from Kanit (SIL Open Font License 1.1). Do not edit.', '#pragma once', '#include <stdint.h>']
 total = 0
-for name, fn, px, cs in FONTS:
-    b = vlw(INTER + fn, px, cs); total += len(b)
+for name, face, px, cs, th in FONTS:
+    b = vlw(face, px, cs, th); total += len(b); print(name, len(b))
     lines.append(f'static const uint8_t VLW_{name}[{len(b)}] = {{')
     for i in range(0, len(b), 32): lines.append('  ' + ','.join(str(x) for x in b[i:i+32]) + ',')
     lines.append('};')

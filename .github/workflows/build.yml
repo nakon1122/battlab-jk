@@ -27,7 +27,9 @@ jobs:
           sudo apt-get install -y -qq fonts-freefont-ttf >/dev/null
           pip install -q pillow
           python tools/render_screens.py
-          python tools/render_viewer.py
+          git clone -q --depth 1 -b 1.1.16 https://github.com/lovyan03/LovyanGFX /tmp/lgfx
+          git clone -q --depth 1 -b v6.21.5 https://github.com/bblanchon/ArduinoJson /tmp/ajson
+          LGFX=/tmp/lgfx AJ=/tmp/ajson python tools/sim/shots.py /tmp/shots || echo "::warning::Cloud Screen previews not rendered"
           mkdir -p out/screens && cp assets/screens/*.png out/screens/
       - name: Build both boards
         run: |
