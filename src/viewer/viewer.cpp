@@ -1716,44 +1716,37 @@ static void homePage(const Model &m, bool force) {
     picDraw(tft, S_P[nightNow ? 0 : 1][k], px, S_Y, S_PW);
   }
   for (int i = 0; i < 4 && S_PBAR[k][i][2] > 0; i++) { const float *q = S_PBAR[k][i]; ledBar(tft, q[0] + px, q[1] + S_Y, q[2] + px, q[3] + S_Y, ok ? d.soc : 0, 3); }
-  {
-    LGFX_Sprite n(&tft);
-    n.setColorDepth(16);
-    if (n.createSprite(206, 172)) {
-      n.fillSprite(C_BG);
-      n.setTextDatum(textdatum_t::middle_left);
-      n.setFont(F_R15);
-      n.setTextColor(!ok ? C_WARN : C_TEXT, C_BG);
-      ds(n, devState(d), 5, 14);
-      n.setFont(F_B84);
-      n.setTextColor(C_TEXT, C_BG);
-      String sv = ok ? String(int(d.soc + .5f)) : String("--");
-      ds(n, sv, 2, 58);
-      int nw = tw(n, sv);
-      n.setFont(F_B27);
-      n.setTextColor(C_MUTED, C_BG);
-      ds(n, "%", 6 + nw, 77);
-      n.setFont(F_S12);
-      String l1 = ok ? etaText(d) : d.online() ? String(T("Connect a BMS", "ต่อ BMS ที่บอร์ดก่อน")) : String("");
-      if (ok && !l1.length()) l1 = m.f.n ? String(m.f.n) + T("S pack, standby", " เซลล์ พักอยู่") : String(T("Standby", "พักอยู่"));
-      n.setTextColor(C_TEXT, C_BG);
-      ds(n, l1, 5, 103);
-      n.setTextColor(C_MUTED, C_BG);
-      if (ok && !std::isnan(d.cap)) ds(n, String(T("Left ", "เหลือ ")) + fmt(d.cap, 0) + " Ah  " + fmt(d.cap * d.v / 1000, 1) + " kWh", 5, 121);
-      if (ok) {
-        ds(n, String(T("Today +", "วันนี้ +")) + fmt(m.ein, 1) + " / -" + fmt(m.eout, 1) + " kWh", 5, 139);
-        for (int i = 0; i < 2; i++) { // charge / discharge switch state
-          bool on = i ? d.dsg : d.chg;
-          int x = i ? 82 : 9;
-          n.fillCircle(x, 158, 4, on ? C_GOOD : C_BAD);
-          n.setTextColor(on ? C_TEXT : C_MUTED, C_BG);
-          ds(n, i ? T("Discharge", "จ่ายไฟ") : T("Charge", "ชาร์จ"), x + 9, 158);
-        }
+  strips(8, 42, 206, 172, [&](LGFX_Sprite &n, int o) {
+    n.setTextDatum(textdatum_t::middle_left);
+    n.setFont(F_R15);
+    n.setTextColor(!ok ? C_WARN : C_TEXT, C_BG);
+    ds(n, devState(d), 5, 14 + o);
+    n.setFont(F_B84);
+    n.setTextColor(C_TEXT, C_BG);
+    String sv = ok ? String(int(d.soc + .5f)) : String("--");
+    ds(n, sv, 2, 58 + o);
+    int nw = tw(n, sv);
+    n.setFont(F_B27);
+    n.setTextColor(C_MUTED, C_BG);
+    ds(n, "%", 6 + nw, 77 + o);
+    n.setFont(F_S12);
+    String l1 = ok ? etaText(d) : d.online() ? String(T("Connect a BMS", "ต่อ BMS ที่บอร์ดก่อน")) : String("");
+    if (ok && !l1.length()) l1 = m.f.n ? String(m.f.n) + T("S pack, standby", " เซลล์ พักอยู่") : String(T("Standby", "พักอยู่"));
+    n.setTextColor(C_TEXT, C_BG);
+    ds(n, l1, 5, 103 + o);
+    n.setTextColor(C_MUTED, C_BG);
+    if (ok && !std::isnan(d.cap)) ds(n, String(T("Left ", "เหลือ ")) + fmt(d.cap, 0) + " Ah  " + fmt(d.cap * d.v / 1000, 1) + " kWh", 5, 121 + o);
+    if (ok) {
+      ds(n, String(T("Today +", "วันนี้ +")) + fmt(m.ein, 1) + " / -" + fmt(m.eout, 1) + " kWh", 5, 139 + o);
+      for (int i = 0; i < 2; i++) { // charge / discharge switch state
+        bool on = i ? d.dsg : d.chg;
+        int x = i ? 82 : 9;
+        n.fillCircle(x, 158 + o, 4, on ? C_GOOD : C_BAD);
+        n.setTextColor(on ? C_TEXT : C_MUTED, C_BG);
+        ds(n, i ? T("Discharge", "จ่ายไฟ") : T("Charge", "ชาร์จ"), x + 9, 158 + o);
       }
-      n.pushSprite(8, 42);
-      n.deleteSprite();
     }
-  }
+  }, 43); // small pieces: the CYD has no room for one big block next to a TLS connection
   batOn = ok;
   String dmv = ok && !std::isnan(d.cmax) && !std::isnan(d.cmin) ? String(int((d.cmax - d.cmin) * 1000 + .5f)) : String("--"), pu, pw = watts(ok ? d.p : NAN, pu);
   if (ok && d.p < 0) pw = "-" + pw;
