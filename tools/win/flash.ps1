@@ -10,6 +10,8 @@ $T = @{
   'CLOUDSCREEN'        = @{ n = 'จอ Cloud Screen 3.5 นิ้ว (CYD)'; chip = 'esp32';   f = 'BATTLAB_CLOUDSCREEN_INSTALL.bin';        a = 'BATTLAB_CLOUDSCREEN_APP_UPDATE.bin';        p = 'CYD';    o = '0x1000' }
   'ES3C40'             = @{ n = 'จอ 4 นิ้ว ES3C40P ต่อ BMS ตรง'; chip = 'esp32s3'; f = 'BATTLAB_ES3C40_INSTALL.bin';             a = 'BATTLAB_ES3C40_APP_UPDATE.bin';             p = 'ES3C40'; o = '0x0' }
   'ES3C40_CLOUDSCREEN' = @{ n = 'จอ Cloud Screen 4 นิ้ว (ES3C40P)'; chip = 'esp32s3'; f = 'BATTLAB_ES3C40_CLOUDSCREEN_INSTALL.bin'; a = 'BATTLAB_ES3C40_CLOUDSCREEN_APP_UPDATE.bin'; p = 'ES3C40'; o = '0x0' }
+  'ES3C40_SERVICE'     = @{ n = 'จอ 4 นิ้ว ES3C40P - เครื่องช่าง Service'; chip = 'esp32s3'; f = 'BATTLAB_ES3C40_SERVICE_INSTALL.bin'; a = 'BATTLAB_ES3C40_SERVICE_APP_UPDATE.bin'; p = 'ES3C40'; o = '0x0' }
+  'CYD35_SERVICE'      = @{ n = 'จอ CYD 3.5 นิ้ว - เครื่องช่าง Service'; chip = 'esp32';   f = 'BATTLAB_CYD35_SERVICE_INSTALL.bin'; a = 'BATTLAB_CYD35_SERVICE_APP_UPDATE.bin'; p = 'CYD'; o = '0x1000' }
 }
 $b = $T[$Board]
 function Ask([string]$text, [string]$buttons, [string]$icon) { # message window: Thai shows right on every Windows
@@ -67,6 +69,7 @@ while ($true) {
   }
   if ($ok) {
     if ($Mode -ne 'FLASH') { $m = 'Wi-Fi และการจับคู่ยังอยู่เหมือนเดิม' }
+    elseif ($Board -match 'SERVICE') { $m = "พร้อมใช้งาน: เปิดเครื่อง แตะค้นหา BMS แล้วเริ่มตรวจได้เลย (ปุ่มขวาบนสลับไทย/อังกฤษ)" }
     elseif ($Board -match 'CLOUDSCREEN') { $m = "ขั้นต่อไป`n1. เลือก Wi-Fi บนจอ`n2. เปิด batterycloud.battlab.net กด เพิ่มอุปกรณ์ แล้วใส่รหัสที่ขึ้นบนจอ" }
     else { $m = 'ขั้นต่อไป ตั้ง Wi-Fi แล้วเพิ่มอุปกรณ์ที่ batterycloud.battlab.net' }
     [void](Ask "สำเร็จ: $($b.n)`n`n$m`n`nถ้าจอไม่เปิดเอง ให้กดปุ่ม RST หรือถอดสายแล้วเสียบใหม่" 'OK' 'Information'); exit 0
