@@ -3494,6 +3494,8 @@ void takeDisplaySnapshot(DisplaySnap &o) {
     o.state = shared.state;
     o.detected = shared.detected;
     o.model = shared.model;
+    o.codeBt = shared.codeBt;
+    o.codeSet = shared.codeSet;
     o.mac = cfg.mac;
     o.probe = shared.probe;
     o.linked = shared.linked;

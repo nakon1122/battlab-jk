@@ -31,6 +31,7 @@ struct DisplaySnap {
   uint16_t whkm = 0;      // EV: average Wh per km (0 = not set)
   uint8_t rangeAlarm = 10; // EV: warn below this many km
   float eIn = 0, eOut = 0; // energy today, kWh (counted on the board)
+  String codeBt, codeSet;  // JK recovery passcodes (service build shows them on screen)
 };
 // Home Wi-Fi + cloud (main.cpp)
 struct NetInfo {
