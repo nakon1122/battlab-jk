@@ -5,6 +5,10 @@
 #pragma once
 #include <LovyanGFX.hpp>
 #include <vector>
+#include <string>
+#include <algorithm>
+#include <cstdio>
+#include <cstdint>
 #include <cmath>
 #include "ui_fonts.h"
 #include "ui_i18n.h"

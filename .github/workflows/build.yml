@@ -35,7 +35,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p out
-          pio run -e esp32-s3 -e esp32-035 -e cyd35-cloud -e es3c40 -e es3c40-cloud 2>&1 | tee out/build.log
+          pio run -e esp32-s3 -e esp32-035 -e cyd35-cloud -e es3c40 -e es3c40-cloud -e es3c40-service -e cyd35-service 2>&1 | tee out/build.log
       - name: Make single install images (flash at 0x0)
         run: |
           BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
@@ -52,7 +52,12 @@ jobs:
             --flash_mode dio --flash_freq 40m --flash_size 4MB \
             0x1000 $CL/bootloader.bin 0x8000 $CL/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $CL/firmware.bin
           cp $CL/firmware.bin out/BATTLAB_CLOUDSCREEN_APP_UPDATE.bin
-          for E in es3c40:ES3C40 es3c40-cloud:ES3C40_CLOUDSCREEN; do
+          SV=.pio/build/cyd35-service
+          python -m esptool --chip esp32 merge_bin -o out/BATTLAB_CYD35_SERVICE_INSTALL.bin \
+            --flash_mode dio --flash_freq 40m --flash_size 4MB \
+            0x1000 $SV/bootloader.bin 0x8000 $SV/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $SV/firmware.bin
+          cp $SV/firmware.bin out/BATTLAB_CYD35_SERVICE_APP_UPDATE.bin
+          for E in es3c40:ES3C40 es3c40-cloud:ES3C40_CLOUDSCREEN es3c40-service:ES3C40_SERVICE; do
             B=.pio/build/${E%%:*}; N=${E##*:}
             python -m esptool --chip esp32s3 merge_bin -o out/BATTLAB_${N}_INSTALL.bin \
               --flash_mode dio --flash_freq 80m --flash_size 16MB \
