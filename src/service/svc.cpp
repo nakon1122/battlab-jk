@@ -94,7 +94,6 @@ void gfxRelease() { if (gfxMutex) xSemaphoreGive(gfxMutex); }
 // ---- map the BMS snapshot to the UI data ----
 static void fill(svc::SvcData &s, const DisplaySnap &d) {
   const jk::Sample &m = d.sample;
-  s.live = d.live;
   s.connected = d.linked;
   s.model = d.model.length() ? std::string(d.model.c_str()) : std::string("BMS");
   s.state = d.live ? "LIVE" : d.scanning ? "SCANNING" : d.linked ? "WAIT" : "NONE";
