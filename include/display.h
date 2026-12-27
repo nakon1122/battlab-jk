@@ -11,7 +11,7 @@ struct DisplaySnap {
   String state, detected, model, mac, probe, firmware;
   bool linked = false, live = false, scanning = false;
   jk::Sample sample;
-  int rssi = 0;
+  int rssi = 0, bleErr = 0; // bleErr: NimBLE code of the last failed connect
   uint32_t rxBytes = 0, good = 0, uptimeMs = 0, ageMs = 0;
   int stations = 0;
   String devices = "[]", protocol, connAuth; // last scan result (JSON)

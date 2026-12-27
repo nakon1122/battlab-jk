@@ -15,8 +15,9 @@ static int tiles; static long px;
 static void run(const char*n,int page,bool force){
   unsigned a=0,b=~0u; for(int q=0;q<4;q++){unsigned s=cc(); g.measure(); render(g,d,page); unsigned e=cc()-s; if(e<b)b=e;} unsigned pt=0,ct=0; tiles=0; px=0; uint32_t h[Gfx::NY][Gfx::NX]; memcpy(h,g.hash,sizeof h);
   for(int j=0;j<Gfx::NY;j++) for(int l=0;l<Gfx::NX;){ if(!force&&h[j][l]==old[j][l]){l++;continue;} int r=l; for(int i=l+1;i<Gfx::NX&&i-r<4;i++) if(force||h[j][i]!=old[j][i]) r=i;
-    int x0=l*Gfx::TW,x1=(r+1)*Gfx::TW; tiles+=r-l+1; px+=(x1-x0)*Gfx::TH; unsigned best=~0u; for(int q=0;q<3;q++){unsigned s=cc(); g.paint(strip,j*Gfx::TH,Gfx::TH,x0,x1); if(g.listed())g.replay(); else render(g,d,page); unsigned e=cc()-s; if(e<best)best=e;} pt+=best; best=~0u; for(int q=0;q<3;q++){unsigned t=cc();
-    for(int k=0;k<Gfx::TH;k++) Gfx::to565(strip+(k*480+x0)*3,o,x0,j*Gfx::TH+k,x1-x0); unsigned e=cc()-t; if(e<best)best=e;} ct+=best; l=r+1; }
+    int x0=l*Gfx::TW,x1=(r+1)*Gfx::TW; tiles+=r-l+1; px+=(x1-x0)*Gfx::TH; for(int half=0;half<2;half++){ const int R=Gfx::TH/2,y=j*Gfx::TH+half*R; // two strips a tile row, like the board
+    unsigned best=~0u; for(int q=0;q<3;q++){unsigned s=cc(); g.paint(strip,y,R,x0,x1); if(g.listed())g.replay(); else render(g,d,page); unsigned e=cc()-s; if(e<best)best=e;} pt+=best; best=~0u; for(int q=0;q<3;q++){unsigned t=cc();
+    for(int k=0;k<R;k++) Gfx::to565(strip+(k*480+x0)*3,o,x0,y+k,x1-x0); unsigned e=cc()-t; if(e<best)best=e;} ct+=best; } l=r+1; }
   memcpy(old,h,sizeof h);
   out("%s tiles %d measure %d paint %d conv %d bus40 %d\n",n,tiles,int(ms(b-a)*10),int(ms(pt)*10),int(ms(ct)*10),int(px*16/40000.0*10));
 }

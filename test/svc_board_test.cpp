@@ -17,7 +17,7 @@ void bmsScan() { scans++; } bool bmsConnect(const String &m, uint8_t, const Stri
 void bmsAuto() {} void bmsDisconnect() { linked = false; } void bmsRead() {} int otaProgress() { return -1; }
 void takeDisplaySnapshot(DisplaySnap &o) {
   if (applyAt && clk > applyAt) { jkS.v[wi] = wv; applyAt = 0; }
-  o = DisplaySnap(); o.linked = o.live = linked; o.mac = mac; o.model = "JK-BD6A24S20P"; o.firmware = "S1.5"; o.family = linked ? 1 : 0; o.jk = jkS; o.jkFresh = linked;
+  o = DisplaySnap(); o.linked = o.live = linked; o.mac = mac; o.model = "JK-BD6A24S20P"; o.firmware = "S1.6"; o.family = linked ? 1 : 0; o.jk = jkS; o.jkFresh = linked;
   if (scans) o.devices = "[{\"name\":\"JK-BD6A24S20P\",\"mac\":\"C8:47:80:11:22:33\",\"rssi\":-50,\"type\":0,\"candidate\":true}]";
   o.sample.count = 20; for (int i = 0; i < 20; i++) { o.sample.cells[i] = 3.87f + i % 3 * .002f; o.sample.voltage += o.sample.cells[i]; }
   o.sample.current = amps; o.sample.soc = 68; o.sample.full = 40; o.sample.capacity = 27.2; o.sample.mos = 31; o.sample.charge = o.sample.discharge = true;

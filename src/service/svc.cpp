@@ -146,6 +146,8 @@ static void fill() {
   s.model = d.model.length() ? d.model.c_str() : d.detected.length() ? d.detected.c_str() : "BMS";
   s.mac = d.mac.c_str(); s.firmware = d.firmware.c_str();
   if (pace.shown > 0) s.firmware += " · " + std::to_string(int(1000 / pace.shown + .5f)) + " fps"; // measured on this board
+  s.firmware += " · " + std::to_string(d.freeHeap / 1024) + "/" + std::to_string(d.maxBlock / 1024) + "k"; // free RAM / largest piece
+  s.link = d.linked ? 2 : d.state == "CONNECT_FAILED" ? 3 : d.state == "GATT_UNSUPPORTED" ? 4 : 1; s.linkErr = d.bleErr;
   s.cellCount = m.count <= 32 ? (int)m.count : 0;
   for (int i = 0; i < 32; i++) s.cells[i] = m.cells[i];
   s.voltage = m.voltage; s.current = m.current; s.soc = m.soc;
@@ -195,29 +197,30 @@ static uint32_t shownHash[svc::Gfx::NY][svc::Gfx::NX];
 // by the SPI hardware on its own (DMA) while the next rows are being painted.
 static const int SH = svc::Gfx::TH;
 #ifdef BATTLAB_ES3C40
-static const int LINES = SH;
-static uint8_t *stripBuf(int &sh) { // plenty of RAM: keep it
+// Bluetooth and Wi-Fi need the chip's internal RAM too, and take it after the screen has started: keep
+// this small (34 KB; S1.2 used 65, S1.4 used 83 and no BMS would connect). The list can live in PSRAM.
+static const int LINES = SH / 2;
+static uint8_t *stripBuf(int &sh) {
   static uint8_t *b = nullptr;
-  if (!b) b = (uint8_t *)heap_caps_malloc(480 * SH * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!b) b = (uint8_t *)heap_caps_malloc(480 * SH * 3, MALLOC_CAP_SPIRAM);
-  sh = SH;
+  if (!b) b = (uint8_t *)heap_caps_malloc(480 * LINES * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  sh = LINES;
   return b;
 }
 static void stripDone(uint8_t *) {}
 static uint16_t *secondBuf() { static uint16_t *o = nullptr; if (!o) o = (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); return o; }
 static void secondDone(uint16_t *) {}
 static const size_t LIST = 16384;
-static void *listBuf() { static void *l = nullptr; if (!l) l = heap_caps_malloc(LIST, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); return l; }
+static void *listBuf() { static void *l = nullptr; if (!l) l = heap_caps_malloc(LIST, MALLOC_CAP_SPIRAM); return l; }
 static void listDone(void *) {}
 #else
 static const int LINES = SH / 2;
 static uint8_t *stripBuf(int &sh) { // little RAM: borrow it for this frame only
-  for (int h : {SH, SH / 2}) if (uint8_t *b = (uint8_t *)malloc(480 * h * 3)) { sh = h; return b; }
-  return nullptr;
+  sh = LINES;
+  return (uint8_t *)malloc(480 * LINES * 3);
 }
 static void stripDone(uint8_t *b) { free(b); }
-static uint16_t *secondBuf() { return (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
-static void secondDone(uint16_t *o) { free(o); }
+static uint16_t *secondBuf() { return nullptr; } // no room to spare: paint, wait, send
+static void secondDone(uint16_t *) {}
 static const size_t LIST = 12288;
 static void *listBuf() { return malloc(LIST); }
 static void listDone(void *l) { free(l); }
@@ -384,6 +387,6 @@ void displayStart() {
   tft.setBrightness(0);
   tft.fillScreen(TFT_BLACK);
   gfxMutex = xSemaphoreCreateMutex();
-  xTaskCreatePinnedToCore(task, "svc", 14336, nullptr, 2, nullptr, 1); // before cloud work, so that an upload does not make it stutter
+  xTaskCreatePinnedToCore(task, "svc", 14336, nullptr, 1, nullptr, 1);
 }
 #endif

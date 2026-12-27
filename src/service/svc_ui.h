@@ -86,6 +86,7 @@ struct SvcData {
   float voltage = 0, current = 0, soc = 0, capacity = 0, full = 0;
   float tMos = 0, t1 = 0, t2 = 0;
   int rssi = 0;
+  int link = 1, linkErr = 0; // chosen BMS: 1 connecting, 2 linked and waiting for data, 3 connect failed, 4 no BMS channel
   std::string codeBt, codeSet;
   uint8_t family = 0; // 1 JK, 2 ANT, 3 JBD, 4 DALY
   bool sw[3] = {false, false, false}, swHave[3] = {false, false, false}; // charge, discharge, balancer
@@ -515,7 +516,10 @@ inline void pageConnect(Gfx &g, const SvcData &d) {
     if (cur) g.rim(r.x, r.y, r.w, r.h, 11, MINT, .9f);
     for (int b = 0; b < 4; b++) { bool on = v.rssi > -92 + b * 12; g.line(r.x + 16 + b * 6, r.y + 28, r.x + 16 + b * 6, r.y + 24 - b * 4, 3.2f, on ? (v.candidate ? MINT : SOFT) : 0x2B4058); }
     g.font(F15); g.text(v.name.empty() ? tr("(ไม่มีชื่อ)", "(no name)") : v.name.size() > 24 ? v.name.substr(0, 24) : v.name, r.x + 50, r.y + 13, v.candidate ? INK : SOFT);
-    g.font(F13); g.text(v.mac, r.x + 50, r.y + 30, SOFT);
+    std::string low = v.mac; Col lc = SOFT;
+    if (cur && !d.live && d.link >= 3) { lc = AMBER; low = d.link == 4 ? tr("ต่อได้ แต่ไม่พบช่องข้อมูล BMS", "Linked, but no BMS data channel") : std::string(tr("ต่อไม่ติด กำลังลองใหม่ รหัส ", "No connection, trying again. Code ")) + std::to_string(d.linkErr); }
+    else if (cur && !d.live && d.link == 2) low = tr("ต่อติดแล้ว รอข้อมูลจาก BMS", "Linked, waiting for BMS data");
+    g.font(F13); g.text(low, r.x + 50, r.y + 30, lc);
     if (cur && !d.live) { g.ring(r.x + r.w - 20, r.y + 20, 8, 2.4f, loop(d, 1000), loop(d, 1000) + .6f, 0x1B3147, MINT); g.text(tr("กำลังต่อ", "Connecting"), r.x + r.w - 38, r.y + 21, INK, RIGHT); }
     else g.text(cur ? L(T_CONNECTED) : v.candidate ? tr("แตะเพื่อต่อ", "Tap to connect") : std::to_string(v.rssi) + " dBm", r.x + r.w - 14, r.y + 21, cur ? OKG : v.candidate ? 0x7DFFE2 : SOFT, RIGHT);
   }

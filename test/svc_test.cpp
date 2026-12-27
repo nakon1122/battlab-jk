@@ -32,7 +32,7 @@ struct Fake : Backend {
   void bms() { if (!refuse) { if (qi >= 0) jk.v[qi] = qv; if (qs >= 0) jk.sw[qs] = qon; } qi = qs = -1; }
   void push(uint32_t t) {
     SvcData &d = a->d;
-    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.5-es3c40 · 18 fps";
+    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.6-es3c40 · 30 fps · 104/61k";
     for (int i = 0; i < 3; i++) { d.sw[i] = jk.sw[i]; d.swHave[i] = linked; }
     if (linked) loadParams(d.params, 1, jk, fresh, nullptr, 0); else d.params.clear();
     a->update(t);
@@ -122,6 +122,7 @@ int main(int argc, char **argv) {
   f.push(t); at(a, R_DDOWN); CHECK(d.devPage == 1); at(a, R_DDOWN); CHECK(d.devPage == 1); at(a, R_DUP); CHECK(d.devPage == 0);
   at(a, R_AUTO); CHECK(f.autos == 1); at(a, R_STOP); CHECK(f.stops == 1); at(a, R_SCAN); CHECK(f.scans == 2);
   d.toast.clear(); f.push(t); shot(a, "03_connect_list");
+  { auto m0 = d.mac; d.mac = d.devs[0].mac; d.link = 3; d.linkErr = 13; shot(a, "03b_connect_fail"); d.link = 2; shot(a, "03c_connect_wait"); d.link = 1; d.mac = m0; }
   at(a, rDev(1)); CHECK(f.mac == "C8:47:80:11:22:34"); f.push(t); CHECK(a.page == PG_CONNECT);
   f.linked = true; f.push(t += 500); CHECK(a.page == PG_HOME && d.toast.empty()); // connected -> back to the result page
   f.push(t += 6000); shot(a, "04_home_ok"); CHECK(alerts(d).empty());

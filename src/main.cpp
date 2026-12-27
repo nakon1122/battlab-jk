@@ -38,7 +38,7 @@
 #endif
 #if defined(BATTLAB_ES3C40)
 #ifdef BATTLAB_SERVICE
-#define BATTLAB_FW "S1.5-es3c40"
+#define BATTLAB_FW "S1.6-es3c40"
 #define BATTLAB_BOARD "es3c40-service"
 #else
 #define BATTLAB_FW "2.10.1-es3c40"
@@ -47,7 +47,7 @@
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #ifdef BATTLAB_SERVICE
-#define BATTLAB_FW "S1.5-cyd35"
+#define BATTLAB_FW "S1.6-cyd35"
 #define BATTLAB_BOARD "cyd35-service"
 #else
 #define BATTLAB_FW "2.10.1-cyd35"
@@ -3524,6 +3524,7 @@ void takeDisplaySnapshot(DisplaySnap &o) {
     o.whkm = profCfg.whkm;
     o.rangeAlarm = profCfg.rangeAlarm;
     o.rssi = shared.rssi;
+    o.bleErr = shared.bleError;
     o.rxBytes = shared.rxBytes;
     o.good = shared.good;
     o.ageMs = shared.have ? uint32_t(millis() - shared.stamp) : 0;
