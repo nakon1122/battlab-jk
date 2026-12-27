@@ -19,7 +19,9 @@
 #pragma GCC optimize("O2") // the painter runs for every pixel
 #include "svc_app.h"
 
-#ifdef BATTLAB_ES3C40
+#ifdef BATTLAB_SIM // PC test (test/svc_board_test.cpp)
+#include "sim_lgfx.h"
+#elif defined(BATTLAB_ES3C40)
 #include "lgfx_es3c40.h"
 #else
 // ESP32-3248S035 ("CYD" 3.5"): ST7796 over SPI + XPT2046 resistive touch.

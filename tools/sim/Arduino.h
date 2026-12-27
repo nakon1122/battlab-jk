@@ -72,7 +72,8 @@ typedef void *SemaphoreHandle_t;
 #define portMAX_DELAY 0
 #define pdMS_TO_TICKS(x) (x)
 inline SemaphoreHandle_t xSemaphoreCreateMutex() { return nullptr; }
-inline void xSemaphoreTake(SemaphoreHandle_t, int) {}
+#define pdTRUE 1
+inline int xSemaphoreTake(SemaphoreHandle_t, int) { return pdTRUE; }
 inline void xSemaphoreGive(SemaphoreHandle_t) {}
 void vTaskDelay(int ms);
 inline void xTaskCreatePinnedToCore(void (*)(void *), const char *, int, void *, int, void *, int) {}
