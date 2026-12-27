@@ -25,11 +25,11 @@
 #include <string>
 
 #ifdef BATTLAB_ES3C40
-#define BATTLAB_FW "2.12.0-cloudscreen-es3c40"
+#define BATTLAB_FW "2.12.1-cloudscreen-es3c40"
 #define VIEWER_OTA_KEY "cloudscreen_es3c40"
 #define VIEWER_CHIP "ESP32-S3"
 #else
-#define BATTLAB_FW "2.12.0-cloudscreen"
+#define BATTLAB_FW "2.12.1-cloudscreen"
 #define VIEWER_OTA_KEY "cloudscreen"
 #define VIEWER_CHIP "ESP32"
 #endif
@@ -314,6 +314,9 @@ struct PackSum { // one JK pack of an RS485 bank (focused board only)
   bool jkValid = false, sw[3] = {false, false, false}, bt = false; // its settings, and whether the board has its Bluetooth
   float jk[bmsw::JK_PARAM_COUNT];
   String btName;
+  bool master = false; // the parallel master (talks CAN to the inverter)
+  String tag() const { return master ? String("Master") : String("#") + a; }
+  String tagS() const { return master ? String("M") : String("#") + a; }
 };
 struct Focus {
   String id;
@@ -652,6 +655,14 @@ static void parseSync(JsonDocument &d) {
     JsonObjectConst bt = x["cfg"]["bt"][String(k.a)].as<JsonObjectConst>();
     if (!bt.isNull()) { k.bt = true; k.btName = bt["name"] | ""; }
     f.packs.push_back(k);
+  }
+  // The parallel master (DIP 0) sends its own data right after it has asked address 15, so listening boards file it
+  // under 15. Show it as the master, first in the list. Commands keep using the address the board knows.
+  if (f.busm == 1) {
+    bool zero = false;
+    for (auto &k : f.packs) zero |= k.a == 0 && k.age <= 90;
+    for (auto &k : f.packs) k.master = k.a == 0 || (k.a == 15 && !zero);
+    std::stable_sort(f.packs.begin(), f.packs.end(), [](const PackSum &a, const PackSum &b) { return a.master > b.master; });
   }
   JsonObjectConst jk = x["jk"].as<JsonObjectConst>();
   if (!jk.isNull()) {
@@ -1786,7 +1797,7 @@ static void cellsPage(const Model &m, bool force) {
     for (int k = 0; k < np; k++) {
       Btn b = packBtn(k, np);
       bool sel = k == ps, stale = PK[k].age > 90;
-      String t = String("#") + PK[k].a + (np <= 6 ? " " : "") + (std::isnan(PK[k].soc) ? String("--") : String(int(PK[k].soc + .5f)) + "%");
+      String t = (np <= 4 ? PK[k].tag() : PK[k].tagS()) + (np <= 6 ? " " : "") + (std::isnan(PK[k].soc) ? String("--") : String(int(PK[k].soc + .5f)) + "%");
       button(b, t, sel, 0, np > 6 ? F_R15 : nullptr, !stale);
       if (!sel) tft.fillRoundRect(b.x + 6, b.y + b.h - 5, std::max(2, int((b.w - 12) * std::max(0.f, std::min(100.f, std::isnan(PK[k].soc) ? 0.f : PK[k].soc)) / 100)), 3, 1, socColor(PK[k].soc));
     }
@@ -1853,7 +1864,7 @@ static void cellsPage(const Model &m, bool force) {
   tft.setTextColor(C_TEXT, C_CARD);
   if (np) {
     const auto &k = PK[ps];
-    ds(tft, String("#") + k.a + (k.a == 0 && m.f.busm == 1 ? T(" MASTER ", " ตัวหลัก ") : "  ") + fmt(k.v, 2) + "V " + fmt(k.i, 1) +
+    ds(tft, k.tag() + "  " + fmt(k.v, 2) + "V " + fmt(k.i, 1) +
                        "A  " + fmt(k.t, 0) + "\xC2\xB0" "C  " + T(k.chg ? "CHG on " : "CHG off ", k.chg ? "ชาร์จเปิด " : "ชาร์จปิด ") + T(k.dsg ? "DSG on" : "DSG off", k.dsg ? "จ่ายเปิด" : "จ่ายปิด") + "  \xCE\x94" +
                        int((mx - mn) * 1000 + .5f) + "mV",
                    21, sy + sh / 2);
@@ -2120,7 +2131,7 @@ static void packRow(const Focus &f, int ps) {
   for (int k = 0; k < np; k++) {
     Btn b = pkBtn(k, np);
     const PackSum &p = f.packs[k];
-    String t = String("#") + p.a + (np <= 6 ? String(" ") + (std::isnan(p.soc) ? String("--") : String(int(p.soc + .5f)) + "%") : String(""));
+    String t = (np <= 4 ? p.tag() : p.tagS()) + (np <= 6 ? String(" ") + (std::isnan(p.soc) ? String("--") : String(int(p.soc + .5f)) + "%") : String(""));
     button(b, t, k == ps, 0, F_S15);
     if (p.bt) tft.fillCircle(b.x + b.w - 9, b.y + 8, 3, C_BLUE);
   }
@@ -2177,7 +2188,7 @@ static void ctlPage(const Model &m, bool force) {
       tft.setTextColor(!avail ? C_LINE : on && known ? C_ONACC : C_TEXT, bg);
       ds(tft, !known ? "?" : on ? T("ON", "เปิด") : T("OFF", "ปิด"), b.x + b.w / 2, b.y + (b.h > 70 ? 52 : 42));
     }
-    button(mRead(), bankUi ? String(T("Read #", "อ่านค่า #")) + f.packs[ps].a : String(T("Read BMS", "อ่านค่า BMS")), false, 0, nullptr, live && canW);
+    button(mRead(), bankUi ? String(T("Read ", "อ่านค่า ")) + f.packs[ps].tag() : String(T("Read BMS", "อ่านค่า BMS")), false, 0, nullptr, live && canW);
     tft.setFont(F_R15);
     tft.setTextDatum(textdatum_t::middle_left);
     tft.setTextColor(C_MUTED, C_BG);
@@ -2185,12 +2196,12 @@ static void ctlPage(const Model &m, bool force) {
       tft.fillRoundRect(8, 192, 464, 44, 10, C_CARD);
       tft.drawRoundRect(8, 192, 464, 44, 10, C_WARN);
       tft.setTextColor(C_WARN, C_CARD);
-      ds(tft, String("#") + f.packs[ps].a + T(" has no Bluetooth match yet: view only.", " ยังไม่จับคู่บลูทูธ ดูได้อย่างเดียว"), 20, 206);
+      ds(tft, f.packs[ps].tag() + T(" has no Bluetooth match yet: view only.", " ยังไม่จับคู่บลูทูธ ดูได้อย่างเดียว"), 20, 206);
       ds(tft, T("CONTROL > BOARD > AUTO MATCH", "ไปที่ ควบคุม > บอร์ด > จับคู่บลูทูธ"), 20, 226);
     } else if (bankUi) {
       const PackSum &p = f.packs[ps];
       tft.setTextColor(f.busm == 1 ? C_BLUE : C_MUTED, C_BG);
-      ds(tft, String("#") + p.a + (p.a == 0 && f.busm == 1 ? T(" MASTER", " ตัวหลัก") : "") + (f.busm == 1 ? "  BT: " + (p.btName.length() ? p.btName : String(T("matched", "จับคู่แล้ว"))) : String(T("  via RS485", "  ผ่าน RS485"))), 148, 204);
+      ds(tft, p.tag() + (f.busm == 1 ? "  BT: " + (p.btName.length() ? p.btName : String(T("matched", "จับคู่แล้ว"))) : String(T("  via RS485", "  ผ่าน RS485"))), 148, 204);
       tft.setTextColor(C_MUTED, C_BG);
       ds(tft, f.busm == 1 ? T("Settings go by Bluetooth, read back", "ตั้งค่าผ่านบลูทูธ แล้วอ่านกลับมาตรวจ") : T("Tap a switch to change it", "แตะสวิตช์เพื่อเปลี่ยน"), 148, 224);
     } else {
@@ -2200,7 +2211,7 @@ static void ctlPage(const Model &m, bool force) {
     }
   } else if (ctlSub == 1) {
     if (!pReady(f2)) {
-      label(16, bankUi ? 140 : 110, bankUi ? String("#") + f.packs[ps].a + T(": settings not received yet", ": ยังไม่ได้รับค่า") : String(f2.fam ? T("Reading the BMS settings... (Switches > Read BMS)", "กำลังอ่านค่า BMS... (สวิตช์ > อ่านค่า BMS)") : T("Connect a BMS on the board first.", "ต่อ BMS ที่บอร์ดก่อน")), C_TEXT);
+      label(16, bankUi ? 140 : 110, bankUi ? f.packs[ps].tag() + T(": settings not received yet", ": ยังไม่ได้รับค่า") : String(f2.fam ? T("Reading the BMS settings... (Switches > Read BMS)", "กำลังอ่านค่า BMS... (สวิตช์ > อ่านค่า BMS)") : T("Connect a BMS on the board first.", "ต่อ BMS ที่บอร์ดก่อน")), C_TEXT);
       if (!bankUi) label(16, 136, f2.fam == 2 ? T("ANT: all settings are read; writing is experimental", "ANT: อ่านได้ทุกค่า การเขียนยังเป็นรุ่นทดลอง") : T("Board firmware 2.5.0+ reads ANT / JBD settings.", "บอร์ดเฟิร์มแวร์ 2.5.0 ขึ้นไปอ่านค่า ANT / JBD ได้"));
     } else {
       if (pPage >= pPages(f2)) pPage = 0;
@@ -2266,10 +2277,10 @@ static void ctlPage(const Model &m, bool force) {
       tft.fillRoundRect(8, y, 464, 20, 8, C_CARD);
       tft.setFont(F_S12);
       tft.setTextColor(C_TEXT, C_CARD);
-      ds(tft, String("#") + p.a, 18, y + 10);
+      ds(tft, p.tag(), 18, y + 10);
       
       tft.setTextColor(p.bt ? C_MUTED : C_WARN, C_CARD);
-      ds(tft, p.bt ? (p.btName.length() ? p.btName : String("JK")) : String(T("not found yet", "ยังไม่พบ")), 60, y + 10);
+      ds(tft, p.bt ? (p.btName.length() ? p.btName : String("JK")) : String(T("not found yet", "ยังไม่พบ")), 76, y + 10);
       tft.setTextDatum(textdatum_t::middle_right);
       tft.setTextColor(p.bt ? C_GOOD : C_MUTED, C_CARD);
       ds(tft, p.bt ? T("matched", "จับคู่แล้ว") : "-", 462, y + 10);
@@ -2355,7 +2366,7 @@ static void ctlTouch(const Model &m, int x, int y) {
     pv = packView(f, ps);
     canW = packWritable(f, ps);
     pa = String(",\"a\":") + f.packs[ps].a;
-    if (!canW && y > 118 && y < 238) { showToast(String("#") + f.packs[ps].a + T(" view only: Board > Auto match first", " ดูได้อย่างเดียว ไปที่ บอร์ด > จับคู่บลูทูธ ก่อน"), 3500); return; }
+    if (!canW && y > 118 && y < 238) { showToast(f.packs[ps].tag() + T(" view only: Board > Auto match first", " ดูได้อย่างเดียว ไปที่ บอร์ด > จับคู่บลูทูธ ก่อน"), 3500); return; }
   }
   const Focus &f0 = f;
   const Focus &fz = bankUi ? pv : f0;
@@ -2400,7 +2411,7 @@ static void ctlTouch(const Model &m, int x, int y) {
         char a[64];
         snprintf(a, sizeof a, "{\"index\":%d,\"value\":%.4f%s}", i, pend[i], pa.c_str());
         ask(String(p.name) + ":  " + fmtParam(fz, i, pVal(fz, i)) + "  >  " + fmtParam(fz, i, pend[i]),
-            bankUi ? String(T("Pack #", "ลูก #")) + f.packs[ps].a + (f.busm == 1 ? T(": sent by Bluetooth, read back", ": ส่งผ่านบลูทูธ แล้วอ่านกลับ") : T(": sent over RS485", ": ส่งผ่าน RS485")) : String(fz.fam == 2 ? T("ANT write is experimental: it is read back", "การเขียน ANT ยังเป็นรุ่นทดลอง จะอ่านกลับมาตรวจ") : T("Check the value is right for your cells", "ตรวจให้แน่ใจว่าเหมาะกับเซลล์ของคุณ")),
+            bankUi ? String(T("Pack ", "ลูก ")) + f.packs[ps].tag() + (f.busm == 1 ? T(": sent by Bluetooth, read back", ": ส่งผ่านบลูทูธ แล้วอ่านกลับ") : T(": sent over RS485", ": ส่งผ่าน RS485")) : String(fz.fam == 2 ? T("ANT write is experimental: it is read back", "การเขียน ANT ยังเป็นรุ่นทดลอง จะอ่านกลับมาตรวจ") : T("Check the value is right for your cells", "ตรวจให้แน่ใจว่าเหมาะกับเซลล์ของคุณ")),
             "bms_param", a, String(p.name));
         return;
       }

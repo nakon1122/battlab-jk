@@ -36,14 +36,16 @@ def nite(o): return {**o, "d": {**o["d"], "ppv": 0, "p": -1210 if o["d"].get("pa
 write("sysnight", [nite(SYS), nite(U1), nite(U2), {**B4, "d": {**B4["d"], "soc": 46, "i": -23, "p": -1210, "state": "discharging"}}, HM, UPS, EV, OFF], "i0", dict(members=[dict(ppv=0, pload=570), dict(ppv=0, pload=580)]))
 one = dev("i9", "LuxPower LXP 12K", 4, inv=dict(m="LXP"), ppv=3350, pload=4120, pgrid=1240, soc=9, v=51.0, i=9, p=470, fw="2.11.3")
 write("one", [one, HM], "i9")
-pk = [dict(a=a, age=4, soc=s, v=53.1, i=12.9 + a / 5, t1=30 + a % 3, mos=35, chg=True, dsg=True, cells=cells(16, 3.32, .004), jk=JK) for a, s in ((1, 74), (2, 79), (3, 80), (4, 78))]
-write("bank", ALL, "b4", dict(cells=cells(16, 3.32, .004), packs=pk, busm=1, jk=JK, cfg={**CFG, "bt": {"1": dict(name="JK_PB2A16S"), "2": dict(name="JK_PB2A16S-2"), "4": dict(name="JK_PB4")}, "btm": "done:3/4:6"}), CM)
+pk = [dict(a=a, age=4, soc=s, v=53.1, i=12.9 + a / 5, t1=30 + a % 3, mos=35, chg=True, dsg=True, cells=cells(16, 3.32, .004), jk=JK) for a, s in ((1, 74), (2, 79), (3, 80), (15, 78))]
+write("bank", ALL, "b4", dict(cells=cells(16, 3.32, .004), packs=pk, busm=1, jk=JK, cfg={**CFG, "bt": {"1": dict(name="JK_PB2A16S"), "2": dict(name="JK_PB2A16S-2"), "15": dict(name="JK_PB4")}, "btm": "done:3/4:6"}), CM)
+pk6 = [{**pk[0], "a": a, "soc": s} for a, s in ((1, 78), (2, 80), (3, 54), (4, 19), (5, 2), (15, 65))]
+write("bank6", ALL, "b4", dict(cells=cells(16, 3.32, .004), packs=pk6, busm=1, jk=JK, bank=6, cfg={**CFG, "bt": {"15": dict(name="JK_PB4")}, "btm": "done:1/6:9"}), CM)
 write("home", ALL, "h1", dict(cells=cells(16, 3.273, .005), jk=JK, cfg=CFG, devs=BLE), CM)
 c20 = cells(20, 3.68, .01); write("ev", ALL, "e1", dict(cells=c20, cfg=CFG)); write("evchg", [{**EV, "d": {**EV["d"], "i": 12, "p": 890, "state": "charging"}}], "e1", dict(cells=c20))
 write("ups", ALL, "u1", dict(cells=cells(16, 3.412, .002), jk=JK, cfg=CFG)); write("off", ALL, "x1", dict(cells=cells(8, 3.3, .003), cfg=CFG))
 write("few", [SYS, U1, U2, B4], "i0", dict(members=mem)); json.dump(dict(status="ok", name="จอใหม่", devs=[], focus="", ein=0, eout=0), open(f"{OUT}/none.json", "w"))
 P = [("home", "sys", 1, "frames=60"), ("home_night", "sysnight", 1, "frames=60"), ("home_one", "one", 1, "frames=40"), ("all", "sys", 0, ""), ("all_few", "few", 0, ""), ("bank", "bank", 1, "frames=20"), ("battery", "home", 1, "frames=20"),
-     ("ups", "ups", 1, "frames=20"), ("ev", "ev", 1, "frames=20"), ("ev_charge", "evchg", 1, "frames=20"), ("offline", "off", 1, ""), ("big", "home", 1, "big=1"), ("cells", "home", 2, ""), ("cells_bank", "bank", 2, ""), ("cells20", "ev", 2, ""), ("cells_inv", "sys", 2, ""),
+     ("ups", "ups", 1, "frames=20"), ("ev", "ev", 1, "frames=20"), ("ev_charge", "evchg", 1, "frames=20"), ("offline", "off", 1, ""), ("big", "home", 1, "big=1"), ("cells", "home", 2, ""), ("cells_bank", "bank", 2, ""), ("cells_bank6", "bank6", 2, ""), ("ctl_bank6", "bank6", 4, ""), ("cells20", "ev", 2, ""), ("cells_inv", "sys", 2, ""),
      ("graph", "home", 3, ""), ("graph_p", "bank", 3, "metric=3"), ("ctl", "home", 4, ""), ("ctl_bank", "bank", 4, ""), ("confirm", "home", 4, "ask=100130"), ("param", "home", 4, "sub=1 pend=0"), ("param2", "home", 4, "sub=1 pp=1"), ("led", "home", 4, "sub=2"), ("board", "home", 4, "sub=3"), ("board_bank", "bank", 4, "sub=3"), ("ctl_inv", "sys", 4, ""),
      ("setup", "sys", 5, ""), ("alarm", "home", 1, "alarm=50"), ("alarm_all", "home", 0, "alarm=50"), ("wifi", "sys", 5, "ov=1"), ("kb", "sys", 5, "ov=2"), ("pairinfo", "sys", 5, "ov=3"), ("pair", "-", 0, ""), ("empty", "none", 0, ""), ("boot", "-", 0, "splash=1"), ("update", "-", 0, "ota=57")]
 only = sys.argv[2].split(",") if len(sys.argv) > 2 else None
