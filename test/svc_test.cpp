@@ -32,7 +32,7 @@ struct Fake : Backend {
   void bms() { if (!refuse) { if (qi >= 0) jk.v[qi] = qv; if (qs >= 0) jk.sw[qs] = qon; } qi = qs = -1; }
   void push(uint32_t t) {
     SvcData &d = a->d;
-    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.6-es3c40 · 30 fps · 104/61k";
+    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.7-es3c40 · 30 fps · 104/61k";
     for (int i = 0; i < 3; i++) { d.sw[i] = jk.sw[i]; d.swHave[i] = linked; }
     if (linked) loadParams(d.params, 1, jk, fresh, nullptr, 0); else d.params.clear();
     a->update(t);

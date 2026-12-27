@@ -1,12 +1,13 @@
 // Speaker of the LCDwiki ES3C40P: I2S -> ES8311 codec (I2C 0x18 on the touch bus) -> FM8002E amplifier.
-// Pins from the board's documents: MCLK 4, BCLK 5, data 6, LRCK 7, amplifier enable 1 (low = on).
+// MCLK 4, BCLK 5, LRCK 7, amplifier enable 1 (low = on). Sound leaves on GPIO 8: the maker's table names
+// 6 and 8 from the codec's side ("DO 6" is the microphone coming out of the codec), and with 6 it is silent.
 #pragma once
 #include "svc_sound.h"
 #include <driver/i2s.h>
 
 namespace svc {
 static const int AUDIO_AMP = 1;
-static const int AUDIO_GAIN[6] = {0, 14, 32, 70, 140, 256}; // volume 0..5, about 6 dB a step
+static const int AUDIO_GAIN[6] = {0, 24, 54, 108, 176, 256}; // volume 0..5
 static QueueHandle_t audioQ = nullptr;
 static volatile uint8_t audioVol = 3;
 static volatile bool audioTalk = true;
@@ -47,7 +48,7 @@ static bool audioStart() {
   c.mclk_multiple = I2S_MCLK_MULTIPLE_256; // 6.144 MHz
   if (i2s_driver_install(I2S_NUM_0, &c, 0, nullptr) != ESP_OK) return false;
   i2s_pin_config_t p = {};
-  p.mck_io_num = 4; p.bck_io_num = 5; p.ws_io_num = 7; p.data_out_num = 6; p.data_in_num = I2S_PIN_NO_CHANGE;
+  p.mck_io_num = 4; p.bck_io_num = 5; p.ws_io_num = 7; p.data_out_num = 8; p.data_in_num = I2S_PIN_NO_CHANGE;
   if (i2s_set_pin(I2S_NUM_0, &p) != ESP_OK) { i2s_driver_uninstall(I2S_NUM_0); return false; }
   // Register values as in Espressif's es8311 driver for 24 kHz, 16 bit, clock from the MCLK pin
   auto w = [](uint8_t reg, uint8_t v) { return lgfx::i2c::writeRegister8(1, 0x18, reg, v, 0, 100000).has_value(); };
