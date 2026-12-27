@@ -30,7 +30,7 @@ struct Fake : Backend {
   void bms() { if (!refuse) { if (qi >= 0) jk.v[qi] = qv; if (qs >= 0) jk.sw[qs] = qon; } qi = qs = -1; }
   void push(uint32_t t) {
     SvcData &d = a->d;
-    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.1";
+    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.2 · 18 fps";
     for (int i = 0; i < 3; i++) { d.sw[i] = jk.sw[i]; d.swHave[i] = linked; }
     if (linked) loadParams(d.params, 1, jk, fresh, nullptr, 0); else d.params.clear();
     a->update(t);
@@ -183,6 +183,15 @@ int main(int argc, char **argv) {
   tab(a, PG_HOME); f.push(t); d.calm = true; d.t += 5000; uint32_t h0 = hashOf(a, 0, 0), h2 = hashOf(a, 2, 4), h3 = hashOf(a, 7, 5); d.current = -5; CHECK(hashOf(a, 0, 0) == h0 && hashOf(a, 7, 5) == h3 && hashOf(a, 2, 4) != h2); d.calm = false;
   // a picture in the middle of every movement still paints the same in strips
   for (int p = 0; p < PG_COUNT; p++) { a.page = p; for (int q : {0, 90, 210, 400, 777, 2900}) { d.t = d.pageAt + q; G.paint(full.data(), 0, 320); render(G, d, p); strips(a, "motion"); } }
+  // calm pages (slow board): stand still until a reading changes, and still paint right in strips
+  d.calm = true;
+  for (int p = 0; p < PG_COUNT; p++) { a.page = p; d.t = d.pageAt + 9000; S.measure(); render(S, d, p); uint32_t h1[8][6]; memcpy(h1, S.hash, sizeof h1);
+    d.t += 3777; S.measure(); render(S, d, p); CHECK(!memcmp(h1, S.hash, sizeof h1)); G.paint(full.data(), 0, 320); render(G, d, p); strips(a, "calm"); }
+  d.calm = false;
+  { Pace q; for (int i = 0; i < 40; i++) q.add(0, 5000, 60); CHECK(!q.slow[0] && int(q.shown) == 60); for (int i = 0; i < 40; i++) q.add(0, 200, 400); CHECK(!q.slow[0]);
+    for (int i = 0; i < 40; i++) q.add(2, 5000, 220); CHECK(q.slow[2] && !q.slow[0]); q.add(1, 5000, 900); CHECK(!q.slow[1]); }
+  // the power-on picture, in strips
+  for (uint32_t q = 0; q < SPLASH_MS; q += 90) { G.paint(full.data(), 0, 320); splash(G, q); for (int i = 0; i < 16; i++) { S.paint(part.data(), i * 20, 20); splash(S, q); CHECK(!memcmp(part.data(), &full[i * 20 * 1440], 20 * 1440)); } if (q == 1530) save(dir + "/00_boot_th.ppm"); }
   // what moves is found by the measuring pass: painting only the changed tiles gives the right picture
   a.page = PG_HOME; f.push(t += 20000); d.t = d.pageAt + 9000; std::vector<uint8_t> scr(480 * 320 * 3); uint32_t old[8][6];
   G.paint(scr.data(), 0, 320); render(G, d, a.page); S.measure(); render(S, d, a.page); memcpy(old, S.hash, sizeof old);

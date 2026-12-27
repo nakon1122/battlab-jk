@@ -38,7 +38,7 @@
 #endif
 #if defined(BATTLAB_ES3C40)
 #ifdef BATTLAB_SERVICE
-#define BATTLAB_FW "S1.1-es3c40"
+#define BATTLAB_FW "S1.2-es3c40"
 #define BATTLAB_BOARD "es3c40-service"
 #else
 #define BATTLAB_FW "2.10.1-es3c40"
@@ -47,7 +47,7 @@
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #ifdef BATTLAB_SERVICE
-#define BATTLAB_FW "S1.1-cyd35"
+#define BATTLAB_FW "S1.2-cyd35"
 #define BATTLAB_BOARD "cyd35-service"
 #else
 #define BATTLAB_FW "2.10.1-cyd35"

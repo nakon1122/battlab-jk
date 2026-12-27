@@ -4,6 +4,7 @@
 // same symbols main.cpp calls (displayStart / gfxHold / gfxRelease /
 // displayCfgGet / displayCfgSet) and draws the screens from svc_ui.h using the
 // live BMS snapshot (takeDisplaySnapshot) and the shared BMS actions.
+// Only the 80x40 tiles whose content changed are painted and sent.
 #include "display.h"
 
 #ifndef BATTLAB_SERVICE
@@ -14,8 +15,9 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <algorithm>
+#include <esp_heap_caps.h>
+#pragma GCC optimize("O2") // the painter runs for every pixel
 #include "svc_app.h"
-#include "svc_strip.h"
 
 #ifdef BATTLAB_ES3C40
 #include "lgfx_es3c40.h"
@@ -55,7 +57,6 @@ public:
 #endif
 
 static LGFX tft;
-static svc::Theme TH;
 static const uint8_t BL_LEVEL[6] = {0, 40, 90, 140, 200, 255};
 
 // ---- persisted settings ----
@@ -112,6 +113,7 @@ struct DeviceBackend : svc::Backend {
 };
 static DeviceBackend backend;
 static svc::App app(backend);
+static svc::Pace pace;
 void DeviceBackend::save() { cfgBl = app.d.bright; cfgSave(); wantApply = true; }
 
 // ---- map the BMS snapshot to the UI data ----
@@ -124,6 +126,7 @@ static void fill() {
   s.connected = d.linked; s.live = d.live; s.scanning = d.scanning;
   s.model = d.model.length() ? d.model.c_str() : d.detected.length() ? d.detected.c_str() : "BMS";
   s.mac = d.mac.c_str(); s.firmware = d.firmware.c_str();
+  if (pace.shown > 0) s.firmware += " · " + std::to_string(int(1000 / pace.shown + .5f)) + " fps"; // measured on this board
   s.cellCount = m.count <= 32 ? (int)m.count : 0;
   for (int i = 0; i < 32; i++) s.cells[i] = m.cells[i];
   s.voltage = m.voltage; s.current = m.current; s.soc = m.soc;
@@ -152,67 +155,107 @@ static void fill() {
   }
 }
 
-// Draw only the strips that changed; the strip buffer lives just for this frame.
-static uint32_t lastH[svc::StripG<LGFX>::MAXN];
-static void drawFrame(bool force) {
-  static const int HS[3] = {40, 20, 10};
-  for (int sh : HS) {
-    LGFX_Sprite sp(&tft);
-    sp.setColorDepth(16);
-    if (!sp.createSprite(480, sh)) continue; // not enough RAM in one piece: thinner strips
-    static int lastSh = 0;
-    if (sh != lastSh) { force = true; lastSh = sh; }
-    svc::StripG<LGFX> g(tft, sh);
-    svc::render(g, TH, app.d, app.page);
-    uint32_t h[svc::StripG<LGFX>::MAXN];
-    memcpy(h, g.H, sizeof h);
-    for (int i = 0; i * sh < 320; i++) {
-      if (!force && h[i] == lastH[i]) continue;
-      g.target(&sp, i * sh);
-      svc::render(g, TH, app.d, app.page);
-      sp.pushSprite(0, i * sh);
-      lastH[i] = h[i];
+// ---- touch ---- read between strips too, so a short tap during a long repaint is not lost
+static struct { bool was = false, pending = false; int x = 0, y = 0; uint32_t last = 0, downAt = 0, rep = 0; } tc;
+static bool pollTouch() { // true = a new tap is waiting
+  lgfx::touch_point_t tp;
+  uint32_t now = millis();
+  bool down = tft.getTouch(&tp) > 0;
+  if (down && !tc.was && now - tc.last > 220) {
+    tc.last = tc.downAt = tc.rep = now; tc.x = tp.x; tc.y = tp.y; tc.pending = true;
+  } else if (down && tc.downAt && (abs(tp.x - tc.x) > 24 || abs(tp.y - tc.y) > 24)) tc.downAt = 0; // slid away: no repeat
+  if (!down) tc.downAt = 0;
+  tc.was = down;
+  return tc.pending;
+}
+
+// ---- frames ----
+static svc::Gfx gfx;
+static uint32_t shownHash[svc::Gfx::NY][svc::Gfx::NX];
+static const int LINES = 8;
+#ifdef BATTLAB_ES3C40
+static uint8_t *stripBuf(int &sh) { // plenty of RAM: keep one 40-row strip
+  static uint8_t *b = nullptr;
+  if (!b) b = (uint8_t *)heap_caps_malloc(480 * 40 * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!b) b = (uint8_t *)heap_caps_malloc(480 * 40 * 3, MALLOC_CAP_SPIRAM);
+  sh = 40;
+  return b;
+}
+static void stripDone(uint8_t *) {}
+#else
+static uint8_t *stripBuf(int &sh) { // little RAM: borrow it for this frame only
+  for (int h : {20, 10}) if (uint8_t *b = (uint8_t *)malloc(480 * h * 3)) { sh = h; return b; }
+  return nullptr;
+}
+static void stripDone(uint8_t *b) { free(b); }
+#endif
+// Paints what changed. draw() is called once to measure and once per strip.
+// Returns false when it stopped early for a new tap (the rest follows next time).
+template <class F> static bool frame(bool force, bool touch, F draw) {
+  int sh = 0;
+  uint8_t *b = stripBuf(sh);
+  static uint16_t *out = nullptr;
+  if (!out) out = (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b || !out) { if (b) stripDone(b); return true; } // no memory this moment: keep the old picture
+  gfx.measure();
+  draw(gfx);
+  uint32_t h[svc::Gfx::NY][svc::Gfx::NX];
+  memcpy(h, gfx.hash, sizeof h);
+  bool done = true;
+  for (int j = 0; j < svc::Gfx::NY && done; j++) {
+    int l = -1, r = -1;
+    for (int i = 0; i < svc::Gfx::NX; i++) if (force || h[j][i] != shownHash[j][i]) { if (l < 0) l = i; r = i; }
+    if (l < 0) continue;
+    int x0 = l * svc::Gfx::TW, x1 = (r + 1) * svc::Gfx::TW;
+    for (int y = j * svc::Gfx::TH; y < (j + 1) * svc::Gfx::TH; y += sh) {
+      gfx.paint(b, y, sh, x0, x1);
+      draw(gfx);
+      for (int k = 0; k < sh; k += LINES) {
+        int n = std::min(LINES, sh - k);
+        for (int q = 0; q < n; q++) svc::Gfx::to565(b + ((k + q) * 480 + x0) * 3, out + q * (x1 - x0), x0, y + k + q, x1 - x0);
+        tft.pushImage(x0, y + k, x1 - x0, n, (const lgfx::swap565_t *)out);
+      }
     }
-    return;
+    memcpy(shownHash[j], h[j], sizeof h[j]);
+    if (touch && !force && pollTouch()) done = false;
   }
-  if (force) svc::render(tft, TH, app.d, app.page);
+  stripDone(b);
+  return done;
 }
 
 static void applyBacklight() { tft.setBrightness(BL_LEVEL[cfgBl]); }
 
 static void splash() {
-  tft.setBrightness(0);
-  tft.fillScreen(TH.bg);
-  tft.setFont(svc::F_B36);
-  tft.setTextDatum(lgfx::textdatum_t::middle_center);
-  tft.setTextColor(TH.text, TH.bg);
-  tft.drawString("Batt", 240 - 24, 150);
-  int bw = tft.textWidth("Batt");
-  tft.setTextColor(TH.accent, TH.bg);
-  tft.drawString("Lab", 240 - 24 + bw, 150);
-  tft.setFont(svc::F_S15); tft.setTextColor(TH.muted, TH.bg);
-  tft.drawString("Service", 240, 192);
-  for (uint32_t t = 0; t <= 600; t += 30) { tft.setBrightness(BL_LEVEL[cfgBl] * t / 600); vTaskDelay(pdMS_TO_TICKS(30)); }
-  vTaskDelay(pdMS_TO_TICKS(400));
+  uint32_t t0 = millis(), t = 0;
+  bool first = true;
+  while ((t = millis() - t0) < svc::SPLASH_MS) {
+    xSemaphoreTake(gfxMutex, portMAX_DELAY);
+    frame(first, false, [&](svc::Gfx &g) { svc::splash(g, t); });
+    xSemaphoreGive(gfxMutex);
+    if (first) { first = false; applyBacklight(); t0 = millis(); }
+    vTaskDelay(pdMS_TO_TICKS(8));
+  }
 }
 
-// simple progress screen during OTA (no sprites)
+static const uint32_t C_BG = 0x08111C, C_LINE = 0x22384F, C_MINT = 0x2BE8C2, C_INK = 0xF1F7FD, C_SOFT = 0xA3B8CC;
+static uint16_t c16(uint32_t c) { return tft.color565(c >> 16, c >> 8 & 255, c & 255); }
+static void say(const lgfx::IFont *f, uint32_t c, const char *t, int y) {
+  tft.setFont(f); tft.setTextDatum(lgfx::textdatum_t::middle_center); tft.setTextColor(c16(c), c16(C_BG));
+  tft.drawString(svc::thai(t).c_str(), 240, y);
+}
+// simple progress screen during an update (needs no extra RAM)
 static void otaScreen(int pct, int &shown) {
   if (shown == -2) {
-    applyBacklight(); tft.fillScreen(TH.bg);
-    tft.setFont(svc::F_B19); tft.setTextDatum(lgfx::textdatum_t::middle_center);
-    tft.setTextColor(TH.text, TH.bg);
-    svc::ds(tft, uiLang ? "Updating firmware" : "กำลังอัปเดตเฟิร์มแวร์", 240, 120);
-    tft.setFont(svc::F_S12); tft.setTextColor(TH.muted, TH.bg);
-    svc::ds(tft, uiLang ? "Do not switch off" : "ห้ามปิดเครื่อง เดี๋ยวรีสตาร์ทเอง", 240, 210);
-    tft.fillRoundRect(60, 156, 360, 18, 9, TH.line);
+    applyBacklight(); tft.fillScreen(c16(C_BG));
+    say(svc::F18, C_INK, svc::tr("กำลังอัปเดตเฟิร์มแวร์", "Updating firmware"), 120);
+    say(svc::F13, C_SOFT, svc::tr("ห้ามปิดเครื่อง เดี๋ยวรีสตาร์ทเอง", "Do not switch off"), 214);
+    tft.fillRoundRect(60, 156, 360, 18, 9, c16(C_LINE));
   }
   if (pct != shown) {
     shown = pct;
-    if (pct > 0) tft.fillRoundRect(60, 156, 360 * pct / 100, 18, 9, TH.accent);
-    tft.fillRect(200, 178, 80, 22, TH.bg);
-    tft.setFont(svc::F_B19); tft.setTextColor(TH.text, TH.bg); tft.setTextDatum(lgfx::textdatum_t::middle_center);
-    tft.drawString((std::to_string(pct) + "%").c_str(), 240, 189);
+    if (pct > 0) tft.fillRoundRect(60, 156, 360 * pct / 100, 18, 9, c16(C_MINT));
+    tft.fillRect(200, 178, 80, 22, c16(C_BG));
+    say(svc::F18, C_INK, (std::to_string(pct) + "%").c_str(), 189);
   }
 }
 
@@ -226,11 +269,9 @@ static void calibrateTouch(bool ask) {
   bool have = p.getBytes("cal", cal, sizeof cal) == sizeof cal;
   p.end();
   if (have && !ask) { tft.setTouchCalibrate(cal); return; }
-  tft.fillScreen(TH.bg);
-  tft.setTextDatum(lgfx::textdatum_t::middle_center);
-  tft.setFont(svc::F_B19); tft.setTextColor(TH.text, TH.bg);
-  svc::ds(tft, svc::tr("แตะที่ปลายลูกศรทีละมุม", "Touch the tip of each corner arrow"), 240, 150);
-  tft.calibrateTouch(cal, TH.accent, TH.bg, 24);
+  tft.fillScreen(c16(C_BG));
+  say(svc::F18, C_INK, svc::tr("แตะที่ปลายลูกศรทีละมุม", "Touch the tip of each corner arrow"), 150);
+  tft.calibrateTouch(cal, c16(C_MINT), c16(C_BG), 24);
   tft.setTouchCalibrate(cal);
   p.begin("battlab-disp", false); p.putBytes("cal", cal, sizeof cal); p.end();
 #endif
@@ -242,11 +283,12 @@ static void task(void *) {
   app.d.canCal = true;
 #endif
   calibrateTouch(false);
-  uint32_t lastDraw = 0, lastTouch = 0, downAt = 0, lastRep = 0;
-  bool wasDown = false, force = true;
-  int otaShown = -2, dx = 0, dy = 0;
+  uint32_t lastData = 0;
+  bool force = true;
+  int otaShown = -2;
   fill();
   if (!app.d.mac.size() && !snap.automatic) { app.page = svc::PG_CONNECT; bmsScan(); } // first start: choose a BMS
+  app.tick(millis()); app.d.pageAt = millis(); app.d.prevTab = app.page == svc::PG_CONNECT ? svc::PG_SETUP : app.page;
   for (;;) {
     int ota = otaProgress();
     if (ota >= 0) { otaScreen(ota, otaShown); vTaskDelay(pdMS_TO_TICKS(200)); continue; }
@@ -255,30 +297,23 @@ static void task(void *) {
     xSemaphoreTake(gfxMutex, portMAX_DELAY);
     uint32_t now = millis();
     if (wantApply) { wantApply = false; applyBacklight(); if (cfgRot != (uint8_t)tft.getRotation()) { tft.setRotation(cfgRot); force = true; } }
-    if (wantCal) { wantCal = false; calibrateTouch(true); force = true; wasDown = true; }
+    if (wantCal) { wantCal = false; calibrateTouch(true); force = true; tc.was = true; }
 
+    pollTouch();
     bool act = false;
-    lgfx::touch_point_t tp;
-    bool down = tft.getTouch(&tp) > 0;
-    if (down && !wasDown && now - lastTouch > 220) {
-      lastTouch = downAt = lastRep = now; dx = tp.x; dy = tp.y;
-      app.tap(dx, dy); act = true;
-    } else if (down && wasDown && downAt && now - lastRep > 130) {
-      lastRep = now;
-      if (abs(tp.x - dx) < 24 && abs(tp.y - dy) < 24) { app.hold(dx, dy, now - downAt); act = now - downAt > 500; }
-    }
-    if (!down) downAt = 0;
-    wasDown = down;
+    app.tick(now);
+    if (tc.pending) { tc.pending = false; app.tap(tc.x, tc.y); act = true; }
+    else if (tc.downAt && now - tc.rep > 130) { tc.rep = now; app.hold(tc.x, tc.y, now - tc.downAt); act = now - tc.downAt > 500; }
+    if (act || now - lastData >= 500) { fill(); app.update(now); lastData = now; }
 
-    if (act || force || now - lastDraw > 500) {
-      fill();
-      app.update(now);
-      drawFrame(force);
-      force = false; lastDraw = now;
-    }
+    app.d.calm = pace.slow[app.page];
+    bool whole = frame(force, true, [&](svc::Gfx &g) { svc::render(g, app.d, app.page); });
+    uint32_t cost = millis() - now;
+    if (whole && !force && !app.d.calm) pace.add(app.page, now - app.d.pageAt, cost + 12);
+    force = false;
     xSemaphoreGive(gfxMutex);
     if (wantRestart) { vTaskDelay(pdMS_TO_TICKS(200)); ESP.restart(); }
-    vTaskDelay(pdMS_TO_TICKS(30));
+    vTaskDelay(pdMS_TO_TICKS(tc.pending ? 1 : cost < 28 ? 40 - cost : 12)); // at most 25 frames a second, always leave time for Bluetooth
   }
 }
 
@@ -292,10 +327,9 @@ void displayStart() {
   tft.init();
   tft.setRotation(cfgRot);
   svc::fontsInit();
-  TH = svc::mk(tft);
   tft.setBrightness(0);
   tft.fillScreen(TFT_BLACK);
   gfxMutex = xSemaphoreCreateMutex();
-  xTaskCreatePinnedToCore(task, "svc", 12288, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(task, "svc", 14336, nullptr, 1, nullptr, 1);
 }
 #endif

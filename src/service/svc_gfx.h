@@ -47,7 +47,7 @@ public:
   void text(const std::string &s, int x, int y, Col c, Al al = LEFT, float a = 1) { // y = middle
     if (s.empty()) return;
     x += gx_; y += gy_; a *= ga_;
-    if (a < .03f) return;
+    if (a < .03f || (on_ && (y + 40 < y0_ || y - 40 > y1_))) return;
     std::string t = thai(s);
 #ifdef BATTLAB_SIM
     if (spy) spy(f_, t.c_str());
