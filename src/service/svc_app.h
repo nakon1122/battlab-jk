@@ -46,18 +46,18 @@ public:
   int page = PG_HOME;
   explicit App(Backend &b) : be(b) {}
 
-  void toast(const std::string &t, int kind, uint32_t ms = 3500) { d.toast = t; d.toastKind = kind; toastUntil = now + ms; }
+  void toast(const std::string &t, int kind, uint32_t ms = 3500) { d.toast = t; d.toastKind = kind; d.toastAt = now; toastUntil = now + ms; }
 
   // call after filling the live part of d
   void update(uint32_t t) {
-    now = t;
+    now = d.t = t;
     if (!d.toast.empty() && int32_t(now - toastUntil) >= 0) d.toast.clear();
     float mn, mx, avg; int a, b; cellStats(d, mn, mx, a, b, avg);
     d.issues = d.live ? checkParams(d.params, d.family, avg, d.soc) : std::vector<Issue>();
     // another battery, or the link dropped: nothing typed for the old one may survive
     std::string who = d.connected ? d.mac + "/" + std::to_string(d.family) : "";
     if (who != owner) {
-      owner = who;
+      owner = who; d.hn = 0; d.pageAt = now;
       for (auto &p : d.pset) p = false;
       if (d.dlg.active && d.dlg.kind != 2) { d.dlg.active = false; toast(tr("การเชื่อมต่อเปลี่ยน ยกเลิกคำสั่งแล้ว", "Link changed, cancelled"), 2); }
       if (watch.on) { watch.on = false; toast(tr("หลุดก่อนยืนยันผล ต่อใหม่แล้วเช็กค่าอีกครั้ง", "Link lost, check the value again"), 2, 6000); }
@@ -67,14 +67,30 @@ public:
     int pages = std::max(1, ((int)d.params.size() + PROWS - 1) / PROWS);
     if (d.paramPage >= pages) d.paramPage = pages - 1;
     if (d.devPage * DROWS >= (int)d.devs.size()) d.devPage = 0;
-    if (page == PG_CONNECT && d.live && waitLive) { waitLive = false; page = PG_HOME; }
+    if (page == PG_CONNECT && d.live && waitLive) { waitLive = false; d.toast.clear(); int p0 = page; page = PG_HOME; moved(p0); }
     checkWatch();
     if (d.lt.running && d.live) sample();
+    if (d.live && now - histAt >= 450) { // history behind the small graphs
+      histAt = now;
+      if (d.hn == SvcData::HN) { d.hn--; for (float *h : {d.hv, d.hi, d.hd}) memmove(h, h + 1, d.hn * sizeof(float)); }
+      d.hv[d.hn] = d.voltage; d.hi[d.hn] = d.current; d.hd[d.hn++] = mx > 0 ? (mx - mn) * 1000 : 0;
+    }
+    for (int i = 0; i < 3; i++) if (d.sw[i] != swWas[i]) { swWas[i] = d.sw[i]; if (swSeen) d.swAt[i] = now; }
+    swSeen = d.live;
   }
 
+  // Motion bookkeeping wraps the button logic, so no button has to think about it.
+  void tick(uint32_t t) { now = d.t = t; }
   void tap(int x, int y) {
+    int p0 = page, q0 = d.paramPage, v0 = d.devPage; bool dl = d.dlg.active;
+    d.tapAt = now ? now : 1; d.tapX = x; d.tapY = y;
+    press(x, y);
+    if (page != p0) moved(p0); else if (q0 != d.paramPage || v0 != d.devPage) d.pageAt = now - 60;
+    if (d.dlg.active && !dl) d.dlgAt = now;
+  }
+  void press(int x, int y) {
     if (d.dlg.active) { dialogTap(x, y); return; }
-    if (y >= TAB_Y) { page = std::min(x / (480 / PG_TABS), PG_TABS - 1); return; }
+    if (y >= TAB_Y) { page = tabAt(x); return; }
     if (R_LANG.hit(x, y)) { uiLang ^= 1; d.toast.clear(); be.save(); return; }
     switch (page) {
       case PG_HOME: homeTap(x, y); break;
@@ -93,7 +109,10 @@ private:
   Backend &be;
   uint32_t now = 0, toastUntil = 0;
   std::string owner;
-  bool waitLive = false;
+  bool waitLive = false, swWas[3] = {false, false, false}, swSeen = false;
+  uint32_t histAt = 0;
+  static int tabOf(int p) { return p == PG_CONNECT ? PG_SETUP : p; }
+  void moved(int from) { d.prevTab = tabOf(from); d.pageAt = now; }
   struct { bool on = false, isSw = false, state = false, asked = false; int idx = 0; float v = 0; uint32_t at = 0; } watch;
 
   void checkWatch() {
@@ -120,7 +139,7 @@ private:
     if (!d.connected) { page = PG_CONNECT; if (d.devs.empty() && !d.scanning) be.scan(); return; }
     auto al = alerts(d);
     if (al.empty()) return;
-    const Alert &q = al[al.size() > 1 && y >= 236 ? 1 : 0];
+    const Alert &q = al[al.size() > 1 && y >= 231 ? 1 : 0];
     page = q.page;
     if (q.idx >= 0) d.paramPage = q.idx / PROWS;
   }

@@ -70,8 +70,8 @@ inline std::vector<Issue> checkParams(const std::vector<Param> &p, uint8_t fam, 
     if (nmc && ovp > 4.25f + e) add(K_OVP, true, "OVP สูงเกินสำหรับ NMC (4.25 V)", "OVP too high for NMC (4.25 V)");
     if (ovp > 3.75f && ovp < 4.0f) add(K_OVP, true, "OVP ไม่ตรงทั้ง LFP และ NMC", "OVP fits neither LFP nor NMC");
     if (nmc && soc >= 50 && avgCell > 3.1f && avgCell < 3.45f)
-      add(K_OVP, true, "เซลล์เหมือน LFP แต่ OVP เป็นของ NMC", "Cells look LFP but OVP is NMC");
-    if (lfp && avgCell > 3.70f) add(K_OVP, false, "เซลล์เหมือน NMC แต่ OVP เป็นของ LFP", "Cells look NMC but OVP is LFP");
+      add(K_OVP, true, "เซลล์เหมือน LFP แต่ OVP เป็น NMC", "Cells look LFP but OVP is NMC");
+    if (lfp && avgCell > 3.70f) add(K_OVP, false, "เซลล์เหมือน NMC แต่ OVP เป็น LFP", "Cells look NMC but OVP is LFP");
     int u = id(K_UVP);
     if (u >= 0) {
       float uvp = p[u].cur;
@@ -84,7 +84,7 @@ inline std::vector<Issue> checkParams(const std::vector<Param> &p, uint8_t fam, 
   float cap = c >= 0 ? p[c].cur : 0;
   int i = id(K_CHG);
   if (cap > 0 && i >= 0 && p[i].cur > cap * 1.0f + .5f)
-    add(K_CHG, false, "กระแสชาร์จเกิน 1C ของความจุที่ตั้ง", "Charge current over 1C of set capacity");
+    add(K_CHG, false, "กระแสชาร์จเกิน 1C ของความจุที่ตั้ง", "Charge over 1C of set capacity");
   i = id(K_DSG);
   if (cap > 0 && i >= 0 && p[i].cur > cap * 3.0f + .5f)
     add(K_DSG, false, "กระแสจ่ายเกิน 3C ของความจุที่ตั้ง", "Discharge over 3C of set capacity");

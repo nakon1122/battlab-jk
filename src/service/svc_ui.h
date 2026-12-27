@@ -1,37 +1,29 @@
-// BATTLAB Service UI — self-contained dark/bilingual screen renderer.
-// Pure drawing: it takes an LGFX canvas + a SvcData snapshot and paints one
-// page. The device build (svc.cpp) and the PC renderer (tools/sim/sim_svc.cpp)
-// share this file, so what the PC renders is exactly what the board shows.
+// BATTLAB Service UI - every screen of the technician tool.
+// Pure drawing from a SvcData snapshot and its clock, with the painter in
+// svc_gfx.h. The board and the PC test (test/svc_test.cpp) share this file, so
+// the preview pictures are what the panel gets.
 #pragma once
-#include <LovyanGFX.hpp>
-#include <vector>
-#include <string>
-#include <algorithm>
-#include <cstdio>
+#include "svc_gfx.h"
 #include <cstdint>
-#include <cmath>
-#include "ui_fonts.h"
+#include <cstdio>
+#include <vector>
+#include "svc_fonts.h"
 #include "ui_i18n.h"
 #include "svc_check.h"
 
 namespace svc {
-
-// --- Kanit smooth fonts (Latin + Thai), loaded from flash. Same set as the cloud screen.
-static const lgfx::IFont *F_R15 = &fonts::Font0, *F_S15 = &fonts::Font0, *F_S12 = &fonts::Font0,
-                         *F_R19 = &fonts::Font0, *F_B19 = &fonts::Font0, *F_B27 = &fonts::Font0,
-                         *F_B36 = &fonts::Font0, *F_B84 = &fonts::Font0;
+static const lgfx::IFont *F13 = &fonts::Font0, *F15 = &fonts::Font0, *F18 = &fonts::Font0, *F26 = &fonts::Font0, *F54 = &fonts::Font0;
 inline void fontsInit() {
-  static lgfx::PointerWrapper w[8];
-  static lgfx::VLWfont v[8];
-  const uint8_t *src[8] = {VLW_R15, VLW_S15, VLW_S12, VLW_R19, VLW_B19, VLW_B27, VLW_B36, VLW_B84};
-  const size_t len[8] = {sizeof VLW_R15, sizeof VLW_S15, sizeof VLW_S12, sizeof VLW_R19,
-                         sizeof VLW_B19, sizeof VLW_B27, sizeof VLW_B36, sizeof VLW_B84};
-  const lgfx::IFont **dst[8] = {&F_R15, &F_S15, &F_S12, &F_R19, &F_B19, &F_B27, &F_B36, &F_B84};
-  for (int i = 0; i < 8; i++) { w[i].set(src[i], len[i]); if (v[i].loadFont(&w[i])) *dst[i] = &v[i]; }
+  static lgfx::PointerWrapper w[5];
+  static lgfx::VLWfont v[5];
+  const uint8_t *src[5] = {SVLW_T13, SVLW_T15, SVLW_T18, SVLW_N26, SVLW_N54};
+  const size_t len[5] = {sizeof SVLW_T13, sizeof SVLW_T15, sizeof SVLW_T18, sizeof SVLW_N26, sizeof SVLW_N54};
+  const lgfx::IFont **dst[5] = {&F13, &F15, &F18, &F26, &F54};
+  for (int i = 0; i < 5; i++) { w[i].set(src[i], len[i]); if (v[i].loadFont(&w[i])) *dst[i] = &v[i]; }
 }
 
 // Thai combining-mark fixup (tone over upper vowel, marks after a tall letter).
-inline std::string thai(const std::string &t) {
+inline std::string thaiImpl(const std::string &t) {
   bool any = false;
   for (unsigned i = 0; i < t.size() && !any; i++) any = (uint8_t)t[i] == 0xE0;
   if (!any) return t;
@@ -70,8 +62,7 @@ inline std::string thai(const std::string &t) {
   }
   return o;
 }
-template <class G> void ds(G &g, const std::string &t, int x, int y) { g.drawString(thai(t).c_str(), x, y); }
-template <class G> int tw(G &g, const std::string &t) { return g.textWidth(thai(t).c_str()); }
+inline std::string thai(const std::string &t) { return thaiImpl(t); }
 
 // Text in the chosen language.
 inline const char *tr(const char *th, const char *en) { return uiLang & 1 ? en : th; }
@@ -108,17 +99,14 @@ struct SvcData {
   LoadTest lt;
   Dialog dlg;
   std::string toast; int toastKind = 0; // 0 info, 1 good, 2 bad
+  // motion clock (ms). Numbers are never animated: what is shown is what was read.
+  uint32_t t = 0, pageAt = 0, dlgAt = 0, toastAt = 0, tapAt = 0, swAt[3] = {0, 0, 0};
+  int prevTab = 0, tapX = 0, tapY = 0;
+  bool calm = false; // slow board: no endless motion
+  static const int HN = 72;
+  float hv[HN] = {0}, hi[HN] = {0}, hd[HN] = {0}; int hn = 0; // last readings, twice a second
 };
 struct Rect { int x, y, w, h; bool hit(int px, int py) const { return px >= x && px < x + w && py >= y && py < y + h; } };
-
-// --- dark theme palette (same tones as the existing board, premium-dark) ---
-struct Theme { uint16_t bg, card, card2, line, text, muted, accent, good, warn, bad, blue; };
-template <class G> Theme mk(G &g) {
-  return {g.color565(9, 16, 26),  g.color565(19, 37, 57),  g.color565(11, 22, 36),
-          g.color565(36, 64, 92), g.color565(238, 246, 255), g.color565(127, 149, 171),
-          g.color565(63, 217, 189), g.color565(64, 200, 120), g.color565(255, 171, 61),
-          g.color565(232, 84, 88), g.color565(84, 148, 232)};
-}
 
 inline void cellStats(const SvcData &d, float &mn, float &mx, int &imn, int &imx, float &avg) {
   mn = 9; mx = 0; imn = imx = -1; float sum = 0; int n = 0;
@@ -137,28 +125,29 @@ inline std::string fmt(float v, int dp) { char b[24]; snprintf(b, sizeof b, "%.*
 enum Page { PG_HOME, PG_CELLS, PG_LOAD, PG_PARAM, PG_CODES, PG_SETUP, PG_TABS, PG_CONNECT = PG_TABS, PG_COUNT };
 inline const char *tabName(int i) {
   switch (i) {
-    case PG_PARAM: return tr("ค่า BMS", "BMS SET");
-    case PG_CODES: return L(T_UNLOCK);
-    case PG_HOME: return L(T_HOME);
-    case PG_CELLS: return L(T_CELLS);
-    case PG_LOAD: return tr("เทสต์", "LOAD");
-    default: return L(T_SETTINGS);
+    case PG_PARAM: return tr("ค่า BMS", "BMS set");
+    case PG_CODES: return tr("กู้รหัส", "Codes");
+    case PG_HOME: return tr("หน้าหลัก", "Home");
+    case PG_CELLS: return tr("เซลล์", "Cells");
+    case PG_LOAD: return tr("เทสต์", "Load");
+    default: return tr("ตั้งค่า", "Setup");
   }
 }
-static const int TAB_Y = 278;
-static const Rect R_LANG = {420, 0, 60, 40}, R_BANNER = {214, 202, 252, 66},
-                  R_SCAN = {12, 42, 148, 44}, R_AUTO = {166, 42, 148, 44}, R_STOP = {320, 42, 148, 44},
-                  R_PPREV = {348, 42, 40, 36}, R_PNEXT = {428, 42, 40, 36}, R_READ = {140, 180, 200, 50},
-                  R_START = {16, 222, 218, 48}, R_CLEAR = {246, 222, 218, 48},
-                  R_NO = {56, 192, 176, 50}, R_YES = {248, 192, 176, 50};
-inline Rect rSwitch(int i) { return {12 + i * 111, 42, 105, 36}; }
-inline Rect rRow(int i) { return {12, 82 + i * 49, 456, 45}; }
-inline Rect rMinus(int i) { return {218, 82 + i * 49, 46, 45}; }
-inline Rect rPlus(int i) { return {346, 82 + i * 49, 46, 45}; }
-inline Rect rSet(int i) { return {396, 82 + i * 49, 72, 45}; }
-inline Rect rDev(int i) { return {12, 92 + i * 46, 400, 42}; }
-static const Rect R_DUP = {418, 92, 50, 88}, R_DDOWN = {418, 184, 50, 88};
-inline Rect rSetup(int i) { return {16, 44 + i * 46, 448, 42}; }
+static const int TAB_Y = 266;
+inline int tabAt(int x) { return std::min(PG_TABS - 1, std::max(0, (x - 8) * PG_TABS / 464)); }
+static const Rect R_LANG = {416, 0, 64, 40}, R_BANNER = {222, 200, 246, 62},
+                  R_SCAN = {12, 44, 148, 42}, R_AUTO = {166, 44, 148, 42}, R_STOP = {320, 44, 148, 42},
+                  R_PPREV = {352, 42, 38, 34}, R_PNEXT = {430, 42, 38, 34}, R_READ = {140, 176, 200, 48},
+                  R_START = {12, 219, 226, 43}, R_CLEAR = {246, 219, 222, 43},
+                  R_NO = {56, 188, 176, 50}, R_YES = {248, 188, 176, 50};
+inline Rect rSwitch(int i) { return {12 + i * 112, 42, 107, 34}; }
+inline Rect rRow(int i) { return {12, 81 + i * 46, 456, 43}; }
+inline Rect rMinus(int i) { return {222, 81 + i * 46, 46, 43}; }
+inline Rect rPlus(int i) { return {344, 81 + i * 46, 46, 43}; }
+inline Rect rSet(int i) { return {394, 81 + i * 46, 74, 43}; }
+inline Rect rDev(int i) { return {12, 92 + i * 43, 400, 40}; }
+static const Rect R_DUP = {418, 92, 50, 83}, R_DDOWN = {418, 178, 50, 83};
+inline Rect rSetup(int i) { return {12, 44 + i * 44, 456, 40}; }
 static const int PROWS = 4, DROWS = 4;
 
 struct Alert { std::string text; int page, idx; bool bad; };
@@ -178,352 +167,459 @@ inline std::vector<Alert> alerts(const SvcData &d) {
   return r;
 }
 
-// ---- small helpers ----
-template <class G> void chip(G &g, int x, int y, int w, int h, const std::string &t, uint16_t bg, uint16_t fg, const lgfx::IFont *f) {
-  g.fillRoundRect(x, y, w, h, h / 2 > 14 ? 10 : h / 2, bg);
-  g.setFont(f); g.setTextColor(fg, bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-  ds(g, t, x + w / 2, y + h / 2 + 1);
+// --- palette ---
+static const Col INK = 0xF1F7FD, SOFT = 0xA3B8CC, FAINT = 0x5E7389, MINT = 0x2BE8C2, SKY = 0x2E9BFF, GOLD = 0xFFC928,
+                 AMBER = 0xFFB03A, FIRE = 0xFF6A1F, RED = 0xFF5A62, REDD = 0xC4283F, OKG = 0x3EDC8A, CARD0 = 0x182B40, CARD1 = 0x0D1826,
+                 EDGE = 0x6FA3CF, DARK = 0x03201F;
+
+// --- motion helpers ---
+inline float unit(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+inline float out3(float v) { v = 1 - unit(v); return 1 - v * v * v; }                        // fast then gentle
+inline float back(float v) { v = unit(v) - 1; return 1 + v * v * (2.3f * v + 1.3f); }        // small overshoot
+inline float since(uint32_t t, uint32_t at, int delay, int dur) { return unit((float(int32_t(t - at)) - delay) / dur); }
+inline float loop(const SvcData &d, int period) { return d.calm ? .25f : float(d.t % period) / period; }
+inline float beat(const SvcData &d, int period) { return .5f + .5f * std::sin(loop(d, period) * 6.2831853f); }
+// entrance of the k-th block of a page
+inline float enter(Gfx &g, const SvcData &d, int k) { float e = out3(since(d.t, d.pageAt, 40 + k * 45, 320)); g.group((1 - e) * 16, e); return e; }
+
+inline void card(Gfx &g, float x, float y, float w, float h, float r = 12, Col c0 = CARD0, Col c1 = CARD1) {
+  g.box(x, y, w, h, r, c0, c1); g.rim(x, y, w, h, r, EDGE, .42f);
+}
+enum Look { PRIMARY, PLAIN, DANGER, OFF };
+inline void btn(Gfx &g, const SvcData &d, const Rect &r, const std::string &t, Look k, const lgfx::IFont *f = nullptr, int in = 0) {
+  float x = r.x + in, y = r.y + in, w = r.w - 2 * in, h = r.h - 2 * in, rr = std::min(12.f, h / 2);
+  float p = d.tapAt && r.hit(d.tapX, d.tapY) ? 1 - since(d.t, d.tapAt, 0, 260) : 0; // pressed: sinks and lights up
+  if (p > 0) { x += p * 2; y += p * 2; w -= p * 4; h -= p * 4; }
+  if (k == PRIMARY) { g.aura(x, y, w, h, rr, 11, MINT, .20f); g.box(x, y, w, h, rr, 0x4DF5D2, 0x17B9A6); g.rim(x, y, w, h, rr, 0xFFFFFF, .55f); }
+  else if (k == DANGER) { g.aura(x, y, w, h, rr, 11, RED, .20f); g.box(x, y, w, h, rr, 0xFF6B72, REDD); g.rim(x, y, w, h, rr, 0xFFFFFF, .45f); }
+  else if (k == PLAIN) { g.box(x, y, w, h, rr, 0x2A435E, 0x182A3E); g.rim(x, y, w, h, rr, 0x9CC6EA, .50f); }
+  else { g.box(x, y, w, h, rr, 0x152536, 0x0E1A28); g.rim(x, y, w, h, rr, EDGE, .18f); }
+  if (p > 0) g.box(x, y, w, h, rr, 0xFFFFFF, 0xFFFFFF, p * .35f);
+  g.font(f ? f : F15);
+  g.text(t, r.x + r.w / 2, r.y + r.h / 2 + 1, k == PRIMARY ? DARK : k == OFF ? 0x7D92A7 : INK, CENTER);
 }
 
-// ---- header: BattLab wordmark + status dot + language button (right 54px) ----
-template <class G> void header(G &g, const Theme &c, const SvcData &d) {
-  g.setFont(F_B19); g.setTextDatum(lgfx::textdatum_t::middle_left);
-  g.setTextColor(c.text, c.bg); ds(g, "Batt", 14, 21);
-  int bw = g.textWidth("Batt");
-  g.setTextColor(c.accent, c.bg); ds(g, "Lab", 14 + bw + 2, 21);
-  // status
-  bool live = d.live;
-  uint16_t sc = live ? c.good : d.scanning ? c.warn : c.muted;
-  std::string st = live ? L(T_CONNECTED) : d.scanning ? L(T_SCANNING)
-                   : d.connected ? L(T_WAITING) : L(T_NOT_CONNECTED);
-  g.fillCircle(300, 20, 4, sc);
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_left);
-  ds(g, st, 310, 21);
-  // language button top-right
-  chip(g, 428, 7, 44, 26, L(T_LANG_BTN), c.card, c.text, F_S12);
-}
-
-// ---- bottom tab bar ----
-template <class G> void tabs(G &g, const Theme &c, int page) {
-  const int Y = TAB_Y, H = 42, n = PG_TABS, w = 480 / n;
-  g.fillRect(0, Y, 480, H, c.card2);
-  for (int i = 0; i < n; i++) {
-    bool on = i == page;
-    if (on) g.fillRect(i * w, Y, w, 3, c.accent);
-    g.setFont(F_S12); g.setTextColor(on ? c.text : c.muted, c.card2);
-    g.setTextDatum(lgfx::textdatum_t::middle_center);
-    ds(g, tabName(i), i * w + w / 2, Y + H / 2 + 2);
+// --- icons, drawn 18 px around cx,cy ---
+inline void icon(Gfx &g, int k, float x, float y, Col c, float a = 1) {
+  switch (k) {
+    case PG_HOME: g.ring(x, y + 1, 7.5f, 2, .64f, 1.36f, c, c, a); g.line(x, y + 2, x + 3.6f, y - 2.6f, 2, c, a); g.disc(x, y + 2, 1.8f, c, a); break;
+    case PG_CELLS: for (int i = 0; i < 4; i++) { static const float H[4] = {6, 2, 5, 7}; g.line(x - 7.5f + i * 5, y + 7, x - 7.5f + i * 5, y - H[i], 2.6f, c, a); } break;
+    case PG_LOAD: g.line(x + 2, y - 8, x - 4.5f, y + 1, 2.2f, c, a); g.line(x - 4.5f, y + 1, x + 4.5f, y - .5f, 2.2f, c, a); g.line(x + 4.5f, y - .5f, x - 2, y + 8, 2.2f, c, a); break;
+    case PG_PARAM: for (int i = 0; i < 3; i++) { static const float K[3] = {3, -4, 1}; float yy = y - 6 + i * 6; g.line(x - 8, yy, x + 8, yy, 1.6f, c, a * .75f); g.disc(x + K[i], yy, 2.7f, c, a); } break;
+    case PG_CODES: g.ring(x - 4, y, 4, 2.2f, 0, 1, c, c, a); g.line(x, y, x + 8.5f, y, 2.2f, c, a); g.line(x + 8, y, x + 8, y + 4, 2.2f, c, a); g.line(x + 4.5f, y, x + 4.5f, y + 3, 2.2f, c, a); break;
+    case PG_SETUP: g.ring(x, y, 4.6f, 2.2f, 0, 1, c, c, a); for (int i = 0; i < 8; i++) { float q = i * .7853982f, s = std::sin(q), o = std::cos(q); g.line(x + s * 6.6f, y + o * 6.6f, x + s * 8, y + o * 8, 2.4f, c, a); } break;
   }
 }
 
-// ---- HOME: SOC ring (left) + stat cards (right) + status/warning banner ----
-template <class G> void pageHome(G &g, const Theme &c, const SvcData &d) {
+// --- the owner's logo: white metal lettering, gold bolt ---
+inline void logoSmall(Gfx &g, const SvcData &d, int x, int y) {
+  uint32_t c = d.t % 7000; // a light passes over it now and then
+  float sw = d.calm || c > 900 ? -1000 : x - 30 + c * .2f, hit = d.calm ? 0 : unit(1 - std::fabs(float(c) - 420) / 260);
+  g.glow(x + LOGO_S_BX + 14, y + 15, 26, GOLD, .20f + .35f * hit);
+  g.mask(LOGO_S_LET, x, y + LOGO_S_LY, 0xFFFFFF, 0xB9CBDC, 1, sw);
+  g.mask(LOGO_S_BOLT, x + LOGO_S_BX, y + LOGO_S_BY, mix(0xFFE169, 0xFFFFFF, hit * .7f), 0xFFAE00);
+}
+
+inline void header(Gfx &g, const SvcData &d) {
+  logoSmall(g, d, 12, 5);
+  g.line(138, 13, 138, 28, 1, EDGE, .5f);
+  g.font(F13); g.text("SERVICE", 147, 21, SOFT);
+  Col sc = d.live ? OKG : d.scanning || d.connected ? AMBER : FAINT;
+  std::string st = d.live ? L(T_CONNECTED) : d.scanning ? L(T_SCANNING) : d.connected ? L(T_WAITING) : L(T_NOT_CONNECTED);
+  int w = g.tw(st), x = 408 - w;
+  if (d.live || d.scanning) g.glow(x - 12, 20, 11, sc, .25f + .45f * beat(d, 2200));
+  g.disc(x - 12, 20, 3.6f, sc); g.text(st, x, 21, INK);
+  btn(g, d, {424, 7, 44, 26}, L(T_LANG_BTN), PLAIN, F13);
+}
+
+inline void tabs(Gfx &g, const SvcData &d, int page) {
+  card(g, 8, 267, 464, 47, 15, 0x1A2E44, 0x0C1623);
+  const float w = 464 / float(PG_TABS);
+  auto mid = [&](float i) { return 8 + w * (i + .5f); };
+  float e = out3(since(d.t, d.pageAt, 0, 300)), px = mid(d.prevTab + (page - d.prevTab) * e);
+  g.aura(px - 34, 271, 68, 39, 12, 10, MINT, .16f);
+  g.box(px - 34, 271, 68, 39, 12, 0x1F6F74, 0x123B48, .95f); g.rim(px - 34, 271, 68, 39, 12, MINT, .85f);
+  for (int i = 0; i < PG_TABS; i++) {
+    float on = unit(1 - std::fabs(px - mid(i)) / (w * .6f));
+    icon(g, i, mid(i), 282, mix(0x86A0B8, 0x7DFFE2, on));
+    g.font(F13); g.text(tabName(i), int(mid(i)), 302, mix(0xA3B8CC, 0xFFFFFF, on), CENTER);
+  }
+}
+
+// scale a history to 0..1 with a minimum span so noise stays flat
+inline int spark(const float *h, int n, float span, float *o) {
+  if (n < 2) return 0;
+  float a = h[0], b = h[0];
+  for (int i = 1; i < n; i++) { a = std::min(a, h[i]); b = std::max(b, h[i]); }
+  float m = (a + b) / 2, s = std::max(span, (b - a) * 1.15f);
+  for (int i = 0; i < n; i++) o[i] = unit((h[i] - m) / s + .5f);
+  return n;
+}
+
+// ---- HOME ----
+inline void pageHome(Gfx &g, const SvcData &d) {
   float mn, mx, avg; int imn, imx; cellStats(d, mn, mx, imn, imx, avg);
-  int diffMv = (mx > 0) ? int((mx - mn) * 1000 + .5f) : 0;
+  int diff = mx > 0 ? int((mx - mn) * 1000 + .5f) : 0;
   bool live = d.live;
-  // SOC ring
-  const int cx = 112, cy = 150, r1 = 84, r0 = 68;
+  const float cx = 112, cy = 143;
+  float e = out3(since(d.t, d.pageAt, 60, 900));
   int soc = live ? int(d.soc + .5f) : -1;
-  uint16_t ring = soc < 0 ? c.line : soc <= 15 ? c.bad : soc <= 35 ? c.warn : c.accent;
-  g.fillArc(cx, cy, r0, r1, 130, 410, c.line);
-  if (soc > 0) g.fillArc(cx, cy, r0, r1, 130, 130 + 280.f * std::min(soc, 100) / 100.f, ring);
-  g.setFont(F_B36); g.setTextColor(c.text, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-  ds(g, soc < 0 ? "--" : (std::to_string(soc) + "%"), cx, cy - 6);
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg);
-  ds(g, live ? fmt(d.capacity, 1) + " / " + fmt(d.full > 0 ? d.full : d.capacity, 0) + " Ah" : std::string("SOC"), cx, cy + 24);
-
-  // right stat cards
-  struct Row { I18n k; std::string v; uint16_t col; };
-  Row rows[3] = {
-    {T_TOTAL_V, live ? fmt(d.voltage, 2) + " V" : "--", c.text},
-    {T_CURRENT, live ? fmt(d.current, 1) + " A" : "--", d.current < 0 ? c.warn : c.good},
-    {T_CELL_DIFF, live ? std::to_string(diffMv) + " mV" : "--", diffMv > 50 ? c.warn : c.text},
-  };
-  for (int i = 0; i < 3; i++) {
-    int x = 214, y = 46 + i * 50, w = 252, h = 44;
-    g.fillRoundRect(x, y, w, h, 12, c.card);
-    g.setFont(F_S12); g.setTextColor(c.muted, c.card); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    ds(g, L(rows[i].k), x + 14, y + h / 2);
-    g.setFont(F_B19); g.setTextColor(rows[i].col, c.card); g.setTextDatum(lgfx::textdatum_t::middle_right);
-    ds(g, rows[i].v, x + w - 14, y + h / 2);
+  Col c0 = soc >= 0 && soc <= 15 ? REDD : soc >= 0 && soc <= 35 ? FIRE : SKY, c1 = soc >= 0 && soc <= 15 ? RED : soc >= 0 && soc <= 35 ? AMBER : MINT;
+  g.group();
+  if (live) g.glow(cx, cy, 116, c1, .13f + .10f * beat(d, 3600));
+  // one segment per cell around the ring, the weak one stands out
+  int n = live && d.cellCount ? d.cellCount : 20;
+  bool weak = live && diff > 40;
+  for (int i = 0; i < n; i++) {
+    float gap = 5.f / 580, on = since(d.t, d.pageAt, 120 + i * 500 / n, 260);
+    bool low = weak && i == imn;
+    float lv = live && mx > mn ? (d.cells[i] - mn) / (mx - mn) : .5f, r = 93 + (low ? 2 * beat(d, 1100) : 0);
+    if (low) g.ring(cx, cy, r, 13, i / float(n) + gap, (i + 1) / float(n) - gap, FIRE, FIRE, .25f + .30f * beat(d, 1100));
+    g.ring(cx, cy, r, low ? 8 : 5, i / float(n) + gap, (i + 1) / float(n) - gap, low ? AMBER : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F, low ? FIRE : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F, on);
   }
-
-  // banner: what needs attention (tap opens the right page)
-  int y = 206, x = 214, w = 252, h = 58;
+  g.ring(cx, cy, 76, 13, 0, 1, 0x101F30, 0x101F30);
+  g.ring(cx, cy, 82.5f, 1, 0, 1, EDGE, EDGE, .22f);
+  if (soc > 0) {
+    float s = std::min(soc, 100) / 100.f * e * .9999f, q = s * 6.2831853f;
+    g.ring(cx, cy, 76, 11, 0, s, c0, c1);
+    g.glow(cx + 76 * std::sin(q), cy - 76 * std::cos(q), 20, c1, .55f); g.disc(cx + 76 * std::sin(q), cy - 76 * std::cos(q), 3.2f, 0xFFFFFF, .95f);
+  }
+  // energy running round the inside: clockwise = charging, faster = more current
+  float amp = std::fabs(d.current);
+  if (live && amp > .3f && !d.calm) {
+    int per = int(4200 - std::min(3000.f, amp * 60)); float p = float(d.t % per) / per; if (d.current < 0) p = 1 - p;
+    for (int k = 0; k < 3; k++) { float a0 = p + k / 3.f, l = .10f; g.ring(cx, cy, 63, 2.6f, a0, a0 + l, d.current < 0 ? AMBER : c0, d.current < 0 ? 0x3A2A12 : MINT, .85f); }
+  }
+  enter(g, d, 1);
+  g.font(F54); std::string s = soc < 0 ? "--" : std::to_string(soc); int w = g.tw(s);
+  g.text(s, cx - (soc < 0 ? 0 : 7), cy - 3, INK, CENTER);
+  if (soc >= 0) { g.font(F18); g.text("%", int(cx - 7 + w / 2 + 3), cy + 8, SOFT); }
+  g.font(F13);
+  if (live) {
+    g.text(fmt(d.capacity, 1) + " / " + fmt(d.full > 0 ? d.full : d.capacity, 0) + " Ah", cx, cy + 32, SOFT, CENTER);
+    g.text("MOS " + fmt(d.tMos, 0) + "°   T1 " + fmt(d.t1, 0) + "°   T2 " + fmt(d.t2, 0) + "°", cx, 254, d.tMos > 80 ? AMBER : SOFT, CENTER);
+  }
+  // readings with their last half minute
+  float o[SvcData::HN];
+  struct Row { const char *k; std::string v; const char *u; Col c; const float *h; float span; };
+  Row rows[3] = {{L(T_TOTAL_V), live ? fmt(d.voltage, 2) : "--", "V", INK, d.hv, .4f}, {d.current > .3f ? tr("กำลังชาร์จ", "Charging") : d.current < -.3f ? tr("กำลังจ่ายไฟ", "Discharging") : L(T_CURRENT), live ? fmt(d.current, 1) : "--", "A", live && d.current < -.3f ? AMBER : live && d.current > .3f ? OKG : INK, d.hi, 3},
+                 {L(T_CELL_DIFF), live ? std::to_string(diff) : "--", "mV", diff > 40 ? AMBER : INK, d.hd, 12}};
+  for (int i = 0; i < 3; i++) {
+    enter(g, d, 1 + i);
+    int x = 222, y = 44 + i * 52;
+    card(g, x, y, 246, 48);
+    int m = live ? spark(rows[i].h, d.hn, rows[i].span, o) : 0;
+    Col lc = i == 1 ? (d.current < -.3f ? AMBER : MINT) : i == 2 && diff > 40 ? AMBER : i ? MINT : SKY;
+    if (m) g.area(x + 136, y + 9, 98, 30, o, m, lc, .95f, .34f, 1.8f);
+    g.font(F13); g.text(rows[i].k, x + 14, y + 11, SOFT);
+    g.font(F26); int vw = g.tw(rows[i].v); g.text(rows[i].v, x + 14, y + 33, rows[i].c);
+    if (live) { g.font(F13); g.text(rows[i].u, x + 14 + vw + 5, y + 37, SOFT); }
+  }
+  // what needs attention (tap opens the right page)
+  enter(g, d, 4);
+  int x = 222, y = 202, bw = 246, h = 58;
   auto al = alerts(d);
-  uint16_t dark = g.color565(26, 16, 2);
-  if (!d.connected) {
-    g.fillRoundRect(x, y, w, h, 12, c.accent);
-    g.setFont(F_B19); g.setTextColor(c.bg, c.accent); g.setTextDatum(lgfx::textdatum_t::middle_center);
-    ds(g, tr("แตะเพื่อเลือก BMS", "Tap to choose a BMS"), x + w / 2, y + h / 2);
-  } else if (al.size() == 1) {
-    uint16_t bgc = al[0].bad ? c.bad : c.warn, ink = al[0].bad ? c.text : dark;
-    g.fillRoundRect(x, y, w, h, 12, bgc);
-    g.setTextColor(ink, bgc); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    g.setFont(F_S15); if (tw(g, al[0].text) > w - 24) g.setFont(F_S12);
-    ds(g, al[0].text, x + 12, y + 20);
-    g.setFont(F_S12); ds(g, tr("แตะเพื่อดู", "Tap to open"), x + 12, y + 43);
-  } else if (al.size() > 1) {
-    for (int i = 0; i < 2; i++) {
-      uint16_t bgc = al[i].bad ? c.bad : c.warn, ink = al[i].bad ? c.text : dark;
-      int yy = y - 2 + i * 32;
-      g.fillRoundRect(x, yy, w, 29, 9, bgc);
-      g.setFont(F_S12); g.setTextColor(ink, bgc); g.setTextDatum(lgfx::textdatum_t::middle_left);
-      ds(g, al[i].text, x + 10, yy + 15);
-      if (i == 1 && al.size() > 2) {
-        g.setTextDatum(lgfx::textdatum_t::middle_right);
-        std::string more = "+" + std::to_string(al.size() - 2);
-        g.fillRect(x + w - 34, yy + 2, 26, 25, bgc); ds(g, more, x + w - 9, yy + 15);
-      }
+  if (!d.connected) btn(g, d, {x, y, bw, h}, tr("แตะเพื่อเลือก BMS", "Tap to choose a BMS"), PRIMARY, F18);
+  else if (!al.empty()) {
+    int m = al.size() > 1 ? 2 : 1;
+    for (int i = 0; i < m; i++) {
+      float hh = m == 1 ? h : 28, yy = y + i * 30;
+      const Alert &q = al[i];
+      g.aura(x, yy, bw, hh, 10, 9, q.bad ? RED : AMBER, .12f + .20f * beat(d, 1600));
+      g.box(x, yy, bw, hh, 10, q.bad ? 0xF2505A : 0xFFC457, q.bad ? 0xAE2238 : 0xF08A1C); g.rim(x, yy, bw, hh, 10, 0xFFFFFF, .55f);
+      Col ink = q.bad ? 0xFFFFFF : 0x241300;
+      g.font(m == 1 ? F15 : F13); if (g.tw(q.text) > bw - 44) g.font(F13);
+      g.text(q.text, x + 12, int(yy + (m == 1 ? 21 : 15)), ink);
+      if (m == 1) { g.font(F13); g.text(tr("แตะเพื่อดู", "Tap to open"), x + 12, int(yy + 42), ink); }
+      if (i == 1 && al.size() > 2) g.text("+" + std::to_string(al.size() - 2), x + bw - 11, int(yy + 15), ink, RIGHT);
+      else { float ax = x + bw - 16, ay = yy + hh / 2; g.line(ax - 3, ay - 4, ax + 1, ay, 2, ink); g.line(ax + 1, ay, ax - 3, ay + 4, 2, ink); }
     }
   } else {
-    g.fillRoundRect(x, y, w, h, 12, c.card);
-    int ccx = x + 26, ccy = y + h / 2;
     bool all = live && !d.params.empty();
-    g.fillCircle(ccx, ccy, 12, all ? c.good : c.muted);
+    card(g, x, y, bw, h);
+    float bx = x + 30, by = y + h / 2;
     if (all) {
-      uint16_t ink = g.color565(6, 26, 14);
-      for (int k = 0; k < 2; k++) { g.drawLine(ccx - 5 - k, ccy, ccx - 1 - k, ccy + 4, ink); g.drawLine(ccx - 1 - k, ccy + 4, ccx + 6 - k, ccy - 4, ink); }
-    }
-    g.setFont(F_S15); g.setTextColor(c.text, c.card); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    ds(g, !live ? L(T_WAITING) : all ? tr("ไม่พบสิ่งผิดปกติ", "Nothing unusual found") : tr("เซลล์ปกติ", "Cells look fine"), x + 46, all || !live ? y + h / 2 : y + 20);
-    if (live && !all) {
-      g.setFont(F_S12); g.setTextColor(c.muted, c.card);
-      ds(g, d.family == 4 ? tr("DALY: ตรวจค่าตั้งไม่ได้", "DALY: settings not checked") : tr("ยังไม่ได้อ่านค่าตั้ง BMS", "Settings not read yet"), x + 46, y + 41);
-    }
+      float k = back(since(d.t, d.pageAt, 420, 420)), q = out3(since(d.t, d.pageAt, 600, 300));
+      g.glow(bx, by, 30, OKG, .35f); g.disc(bx, by, 14 * k, OKG);
+      if (q > 0) { g.line(bx - 6, by, bx - 6 + 4.5f * std::min(1.f, q * 2), by + 4.5f * std::min(1.f, q * 2), 2.8f, 0x04250F); if (q > .5f) g.line(bx - 1.5f, by + 4.5f, bx - 1.5f + 8 * (q * 2 - 1), by + 4.5f - 9 * (q * 2 - 1), 2.8f, 0x04250F); }
+    } else g.ring(bx, by, 11, 3, loop(d, 1200), loop(d, 1200) + .7f, 0x1B3147, SOFT);
+    g.font(F15); g.text(!live ? L(T_WAITING) : all ? tr("ไม่พบสิ่งผิดปกติ", "Nothing unusual found") : tr("เซลล์ปกติ", "Cells look fine"), x + 56, all || !live ? int(by) : y + 20, INK);
+    if (live && !all) { g.font(F13); g.text(d.family == 4 ? tr("DALY: ตรวจค่าตั้งไม่ได้", "DALY: settings not checked") : tr("ยังไม่ได้อ่านค่าตั้ง BMS", "Settings not read yet"), x + 56, y + 41, SOFT); }
   }
-
-  // temps footer under the ring
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-  if (live) ds(g, "MOS " + fmt(d.tMos, 0) + "°  T1 " + fmt(d.t1, 0) + "°  T2 " + fmt(d.t2, 0) + "°", cx, 258);
+  g.group();
 }
 
-// ---- CELLS: vertical bars, lowest highlighted (Liquid direction, reliable) ----
-template <class G> void noData(G &g, const Theme &c, const SvcData &d) {
-  g.setFont(F_S15); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-  ds(g, d.connected ? L(T_WAITING) : tr("ยังไม่ได้ต่อ BMS  ไปที่ ตั้งค่า > เลือก BMS", "No BMS. Go to SETUP > Choose BMS"), 240, 150);
+inline void noData(Gfx &g, const SvcData &d) {
+  enter(g, d, 0);
+  g.ring(240, 128, 24, 4, 0, 1, 0x182A3D, 0x182A3D); if (d.connected) g.ring(240, 128, 24, 4, loop(d, 1300), loop(d, 1300) + .35f, SKY, MINT);
+  else icon(g, PG_LOAD, 240, 128, SOFT);
+  g.font(F15); g.text(d.connected ? L(T_WAITING) : tr("ยังไม่ได้ต่อ BMS", "No BMS connected"), 240, 176, INK, CENTER);
+  if (!d.connected) { g.font(F13); g.text(tr("ไปที่ ตั้งค่า แล้วแตะ เลือก BMS", "Open Setup, then Select BMS"), 240, 200, SOFT, CENTER); }
+  g.group();
 }
-template <class G> void pageCells(G &g, const Theme &c, const SvcData &d) {
-  if (!d.live || !d.cellCount) { noData(g, c, d); return; }
+
+// ---- CELLS: one glass tube per cell ----
+inline void pageCells(Gfx &g, const SvcData &d) {
+  if (!d.live || !d.cellCount) { noData(g, d); return; }
   float mn, mx, avg; int imn, imx; cellStats(d, mn, mx, imn, imx, avg);
-  // top stats
-  struct S { I18n k; std::string v; uint16_t col; };
-  int diffMv = (mx > 0) ? int((mx - mn) * 1000 + .5f) : 0;
-  S top[4] = {{T_TOTAL_V, fmt(d.voltage, 2), c.text}, {T_CURRENT, fmt(d.current, 1), c.text},
-              {T_AVG_LINE, fmt(avg, 3), c.text}, {T_CELL_DIFF, std::to_string(diffMv) + "mV", diffMv > 50 ? c.warn : c.text}};
+  int diff = mx > 0 ? int((mx - mn) * 1000 + .5f) : 0;
+  enter(g, d, 0);
+  card(g, 12, 42, 456, 40);
+  struct S { std::string k, v; Col c; } top[4] = {{std::string(L(T_MIN)) + " #" + std::to_string(imn + 1), fmt(mn, 3) + " V", diff > 40 ? AMBER : INK}, {std::string(L(T_MAX)) + " #" + std::to_string(imx + 1), fmt(mx, 3) + " V", INK}, {L(T_AVG_LINE), fmt(avg, 3) + " V", INK}, {L(T_CELL_DIFF), std::to_string(diff) + " mV", diff > 40 ? AMBER : INK}};
   for (int i = 0; i < 4; i++) {
-    int x = 12 + i * 118;
-    g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_left);
-    ds(g, L(top[i].k), x, 38);
-    g.setFont(F_B19); g.setTextColor(top[i].col, c.bg); ds(g, top[i].v, x, 53);
+    int x = 12 + i * 114;
+    if (i) g.line(x, 51, x, 73, 1, EDGE, .3f);
+    g.font(F13); g.text(top[i].k, x + 14, 53, SOFT); g.font(F15); g.text(top[i].v, x + 14, 70, top[i].c);
   }
-  // bars
-  int n = d.cellCount < 1 ? 1 : d.cellCount, x0 = 14, x1 = 466, top0 = 100, bot = 250;
-  float gapf = (x1 - x0) / float(n);
-  int bw = int(gapf) - 4; if (bw < 4) bw = 4;
-  for (int i = 0; i < n && i < 32; i++) {
-    float v = d.cells[i];
-    int x = x0 + int(i * gapf);
-    float frac = (mx > mn) ? (v - (mn - .010f)) / ((mx - mn) + .020f) : 0.5f;
-    if (frac < .08f) frac = .08f; if (frac > 1) frac = 1;
-    int h = int((bot - top0) * frac);
-    bool low = (i == imn && diffMv > 40);
-    uint16_t col = low ? c.warn : (i == imx ? c.text : c.accent);
-    g.fillRoundRect(x, bot - h, bw, h, 2, col);
-    g.setFont(F_S12); g.setTextColor(low ? c.warn : c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_center);
-    if (n <= 20) ds(g, std::to_string(i + 1), x + bw / 2, bot + 3);
+  int n = std::min(32, d.cellCount), rows = n > 10 ? 2 : 1, per = (n + rows - 1) / rows;
+  float pitch = 456.f / per, w = std::min(34.f, pitch - 8), h = rows == 2 ? 62 : 138;
+  bool vals = pitch >= 37;
+  for (int i = 0; i < n; i++) {
+    int r = i / per, k = i % per;
+    float e = out3(since(d.t, d.pageAt, 60 + k * 28 + r * 60, 620)), x = 12 + pitch * (k + .5f) - w / 2, y = 91 + r * 87;
+    bool low = i == imn && diff > 40;
+    float lv = mx - mn > .0005f ? .20f + .66f * (d.cells[i] - mn) / std::max(.012f, mx - mn) : .7f;
+    if (mx - mn < .012f) lv += .14f;
+    if (d.cells[i] <= 0) lv = 0;
+    g.group(low && !d.calm ? -1.5f * beat(d, 1400) : 0);
+    if (low) g.aura(x, y, w, h, 9, 11, FIRE, .20f + .35f * beat(d, 1400));
+    g.tube(x, y, w, h, 9, std::min(.92f, lv) * e, loop(d, 2600) + i * .13f, low ? 0xFFC24A : i == imx ? 0x8DF7FF : 0x3FD8F0, low ? 0xE2470C : i == imx ? 0x1C8DF2 : 0x1558D6);
+    g.group();
+    g.font(F13); g.text(std::to_string(i + 1), int(x + w / 2), int(y + h - 11), 0xFFFFFF, CENTER);
+    if (vals) g.text(fmt(d.cells[i], 3), int(x + w / 2), int(y + h + 10), low ? AMBER : i == imx ? 0x9CF3FF : 0xC3D3E2, CENTER);
   }
-  // avg line label
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_left);
-  ds(g, L(T_MIN) + std::string(" ") + std::to_string(imn + 1) + " · " + fmt(mn, 3) + " V", 14, 84);
-  g.setTextDatum(lgfx::textdatum_t::top_right);
-  ds(g, L(T_MAX) + std::string(" ") + std::to_string(imx + 1) + " · " + fmt(mx, 3) + " V", 466, 84);
 }
 
-// ---- CODES: JK passcode recovery (dark) ----
-template <class G> void pageCodes(G &g, const Theme &c, const SvcData &d) {
-  g.setFont(F_B19); g.setTextColor(c.text, c.bg); g.setTextDatum(lgfx::textdatum_t::top_center);
-  ds(g, L(T_RECOVER_TITLE), 240, 48);
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg);
-  ds(g, d.connected ? d.model + " · " + L(T_CONNECTED) : std::string(L(T_NOT_CONNECTED)), 240, 74);
-
+// ---- CODES ----
+inline void pageCodes(Gfx &g, const SvcData &d) {
+  enter(g, d, 0);
+  g.font(F18); g.text(L(T_RECOVER_TITLE), 240, 54, INK, CENTER);
+  g.font(F13); g.text(d.connected ? d.model + " · " + L(T_CONNECTED) : std::string(L(T_NOT_CONNECTED)), 240, 75, SOFT, CENTER);
   bool have = !d.codeBt.empty() || !d.codeSet.empty();
-  struct C { I18n k; std::string v; std::string hint; };
-  C cards[2] = {{T_BT_CODE, d.codeBt.empty() ? "----" : d.codeBt, L(T_SHOW_IN_JK)},
-                {T_PARAM_CODE, d.codeSet.empty() ? "------" : d.codeSet, L(T_SHOW_IN_JK)}};
   for (int i = 0; i < 2; i++) {
-    int x = 16, y = 96 + i * 82, w = 448, h = 72;
-    g.fillRoundRect(x, y, w, h, 14, c.card);
-    g.fillRoundRect(x, y + 12, 4, h - 24, 2, c.accent);
-    g.setFont(F_S12); g.setTextColor(c.muted, c.card); g.setTextDatum(lgfx::textdatum_t::top_left);
-    ds(g, L(cards[i].k), x + 16, y + 12);
-    g.setFont(F_B27); g.setTextColor(c.text, c.card);
-    ds(g, cards[i].v, x + 16, y + 30);
-    g.setFont(F_S12); g.setTextColor(c.muted, c.card);
-    ds(g, cards[i].hint, x + 16, y + 56);
+    enter(g, d, 1 + i);
+    int y = 90 + i * 74;
+    card(g, 12, y, 456, 67, 14);
+    g.disc(46, y + 33, 19, 0x14455A); g.ring(46, y + 33, 19, 1.2f, 0, 1, MINT, MINT, .5f); icon(g, i ? PG_PARAM : PG_CODES, 46, y + 33, 0x7DFFE2);
+    const std::string &v = i ? d.codeSet : d.codeBt;
+    g.font(F13); g.text(L(i ? T_PARAM_CODE : T_BT_CODE), 80, y + 17, SOFT);
+    g.font(F26); g.text(v.empty() ? "- - - -" : v, 80, y + 43, v.empty() ? FAINT : INK);
   }
-  g.setFont(F_S12); g.setTextDatum(lgfx::textdatum_t::top_center);
-  g.setTextColor(have ? c.muted : c.warn, c.bg);
-  ds(g, have ? L(T_RECOVER_HINT) : L(T_NO_CODE_YET), 240, 250);
+  enter(g, d, 3);
+  g.font(F13); g.text(have ? L(T_RECOVER_HINT) : L(T_NO_CODE_YET), 240, 250, have ? SOFT : AMBER, CENTER);
+  g.group();
 }
 
 // ---- LOAD test: readings before the load against the worst ones under it ----
-template <class G> void pageLoad(G &g, const Theme &c, const SvcData &d) {
+inline void pageLoad(Gfx &g, const SvcData &d) {
   const LoadTest &t = d.lt;
-  if (!d.live && !t.have) { noData(g, c, d); return; }
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_left);
-  ds(g, L(T_CURRENT), 16, 46); ds(g, L(T_TOTAL_V), 16, 122);
-  g.setFont(F_B36); g.setTextColor(d.current < 0 ? c.warn : c.good, c.bg); ds(g, d.live ? fmt(d.current, 1) + " A" : "--", 16, 64);
-  g.setFont(F_B27); g.setTextColor(c.text, c.bg); ds(g, d.live ? fmt(d.voltage, 2) + " V" : "--", 16, 140);
-  g.setFont(F_S12); g.setTextColor(t.running ? c.accent : c.muted, c.bg);
-  std::string st = t.running ? std::string(tr("กำลังจับค่า ", "Recording ")) + std::to_string(t.dur / 1000) + tr(" วิ  เปิดโหลดได้เลย", " s, add the load")
-                   : t.have ? std::string(tr("จบแล้ว ใช้เวลา ", "Done, ")) + std::to_string(t.dur / 1000) + tr(" วิ", " s")
-                            : tr("กดเริ่มก่อน แล้วค่อยเปิดโหลด", "Press Start, then add load");
-  ds(g, st, 16, 190);
-  struct R { const char *n; std::string a, b; bool hot; };
-  float dI = std::fabs(t.iAtMin - t.i0), sag = t.v0 - t.vMin;
-  bool h = t.have || t.running;
-  R r[5] = {{L(T_TOTAL_V), h ? fmt(t.v0, 2) : "-", h ? fmt(t.vMin, 2) : "-", false},
-            {tr("ต่างเซลล์ mV", "Cell diff mV"), h ? std::to_string(t.diff0) : "-", h ? std::to_string(t.diffMax) : "-", h && t.diffMax > 50},
-            {tr("เซลล์อ่อนสุด", "Weakest cell"), "", h && t.weak >= 0 ? std::to_string(t.weak + 1) : "-", false},
-            {"MOS °C", h ? fmt(t.mos0, 0) : "-", h ? fmt(t.mosMax, 0) : "-", h && t.mosMax > 80},
-            {tr("ความต้านทาน mOhm", "Resistance mOhm"), "", h && dI >= 3 && sag > 0 ? fmt(sag / dI * 1000, 0) : "-", false}};
-  g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_right);
-  ds(g, L(T_BEFORE), 384, 46); ds(g, tr("แย่สุด", "Worst"), 464, 46);
-  for (int i = 0; i < 5; i++) {
-    int y = 70 + i * 29;
-    g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_left); ds(g, r[i].n, 216, y + 10);
-    g.setFont(F_S15); g.setTextDatum(lgfx::textdatum_t::middle_right); ds(g, r[i].a, 384, y + 10);
-    g.setTextColor(r[i].hot ? c.warn : c.text, c.bg); ds(g, r[i].b, 464, y + 10);
+  if (!d.live && !t.have) { noData(g, d); return; }
+  enter(g, d, 0);
+  card(g, 12, 44, 104, 70, 16); card(g, 364, 44, 104, 70, 16);
+  float amp = std::fabs(d.current); bool run = d.live && amp > .3f, chg = d.current > 0;
+  Col fc = chg ? OKG : AMBER;
+  g.tube(26, 54, 26, 50, 7, unit(d.soc / 100) * .92f, loop(d, 2600), 0x3FD8F0, 0x1558D6); g.box(34, 50, 10, 4, 1, 0x86A9C8, 0x5B7C99);
+  g.font(F18); g.text(std::to_string(int(d.soc + .5f)) + "%", 62, 71, INK); g.font(F13); g.text(tr("แบต", "Pack"), 62, 92, SOFT);
+  if (run) g.aura(364, 44, 104, 70, 16, 10, fc, .10f + .16f * beat(d, 1500));
+  g.font(F26); g.text(d.live ? fmt(d.voltage * amp / 1000, 2) : "--", 416, 70, run ? fc : INK, CENTER); g.font(F13); g.text(chg && run ? tr("kW เข้าแบต", "kW in") : tr("kW ที่โหลด", "kW to load"), 416, 96, SOFT, CENTER);
+  g.line(124, 79, 356, 79, 9, 0x101F30); g.line(124, 79, 356, 79, 2, run ? fc : 0x2A4058, run ? .35f : 1);
+  if (run) for (int k = 0; k < 5; k++) { // charge moving along the cable
+    int per = int(2600 - std::min(1700.f, amp * 30)); float p = d.calm ? k / 5.f + .1f : float((d.t + k * per / 5) % per) / per; if (chg) p = 1 - p;
+    float x = 126 + p * 228, a = unit(std::min(p, 1 - p) * 8);
+    g.line(x - (chg ? -16 : 16), 79, x, 79, 3, fc, .55f * a); g.glow(x, 79, 11, fc, .6f * a); g.disc(x, 79, 2.8f, 0xFFFFFF, a);
   }
-  chip(g, R_START.x, R_START.y, R_START.w, R_START.h, t.running ? L(T_STOP) : L(T_START), t.running ? c.bad : c.accent, t.running ? c.text : c.bg, F_B19);
-  chip(g, R_CLEAR.x, R_CLEAR.y, R_CLEAR.w, R_CLEAR.h, tr("ล้างผล", "Clear"), c.card, h ? c.text : c.muted, F_S15);
+  g.font(F26); g.text(d.live ? fmt(d.current, 1) + " A" : "--", 240, 57, run ? fc : INK, CENTER);
+  g.font(F15); g.text(d.live ? fmt(d.voltage, 2) + " V" : "--", 240, 102, INK, CENTER);
+  enter(g, d, 1);
+  card(g, 12, 120, 226, 93);
+  float o[SvcData::HN]; int m = spark(d.hv, d.hn, .6f, o);
+  if (m) g.area(20, 146, 210, 58, o, m, t.running ? MINT : SKY, 1, .36f, 2.2f);
+  g.font(F13);
+  if (t.running) { g.disc(25, 134, 4, RED, .4f + .6f * beat(d, 900)); g.text(std::to_string(t.dur / 1000) + tr(" วิ  เปิดโหลดได้เลย", " s  add the load"), 36, 134, INK); }
+  else g.text(t.have ? std::string(tr("จบแล้ว ใช้เวลา ", "Done, ")) + std::to_string(t.dur / 1000) + tr(" วิ", " s") : tr("กดเริ่มก่อน แล้วเปิดโหลด", "Press Start, then add load"), 22, 134, t.have ? OKG : SOFT);
+  enter(g, d, 2);
+  card(g, 246, 120, 222, 93);
+  bool h = t.have || t.running; float dI = std::fabs(t.iAtMin - t.i0), sag = t.v0 - t.vMin;
+  struct R { const char *n; std::string a, b; bool hot; } r[5] = {{L(T_TOTAL_V), h ? fmt(t.v0, 2) : "-", h ? fmt(t.vMin, 2) : "-", false},
+      {tr("ต่างเซลล์ mV", "Cell diff mV"), h ? std::to_string(t.diff0) : "-", h ? std::to_string(t.diffMax) : "-", h && t.diffMax > 50},
+      {"MOS °C", h ? fmt(t.mos0, 0) : "-", h ? fmt(t.mosMax, 0) : "-", h && t.mosMax > 80},
+      {tr("เซลล์อ่อนสุด", "Weakest cell"), "", h && t.weak >= 0 ? "#" + std::to_string(t.weak + 1) : "-", false},
+      {tr("ต้านทาน mOhm", "Resist. mOhm"), "", h && dI >= 3 && sag > 0 ? fmt(sag / dI * 1000, 0) : "-", false}};
+  g.text(L(T_BEFORE), 406, 129, SOFT, RIGHT); g.text(tr("แย่สุด", "Worst"), 458, 129, SOFT, RIGHT);
+  for (int i = 0; i < 5; i++) { int y = 144 + i * 15; g.text(r[i].n, 257, y, SOFT); g.text(r[i].a, 406, y, SOFT, RIGHT); g.text(r[i].b, 458, y, r[i].hot ? AMBER : INK, RIGHT); }
+  enter(g, d, 3);
+  btn(g, d, R_START, t.running ? L(T_STOP) : L(T_START), t.running ? DANGER : PRIMARY, F18, 1);
+  btn(g, d, R_CLEAR, tr("ล้างผล", "Clear"), h ? PLAIN : OFF, F15, 1);
+  g.group();
 }
 
 // ---- BMS SETTINGS: switches on top, four values a page ----
-template <class G> void pageParam(G &g, const Theme &c, const SvcData &d) {
-  if (!d.connected) { noData(g, c, d); return; }
+inline void pageParam(Gfx &g, const SvcData &d) {
+  if (!d.connected) { noData(g, d); return; }
   static const char *const TH[3] = {"ชาร์จ", "จ่าย", "บาลานซ์"}, *const EN[3] = {"Charge", "Dischg", "Balance"};
+  enter(g, d, 0);
   for (int i = 0; i < 3; i++) {
-    Rect r = rSwitch(i); bool on = d.sw[i];
-    uint16_t bg = !d.swHave[i] ? c.card2 : on ? c.good : c.bad;
-    chip(g, r.x, r.y, r.w, r.h, std::string(tr(TH[i], EN[i])) + " " + (!d.swHave[i] ? "-" : on ? L(T_ON) : L(T_OFF)), bg, !d.swHave[i] ? c.muted : on ? c.bg : c.text, F_S15);
+    Rect r = rSwitch(i); float on = d.sw[i] ? 1 : 0, q = out3(since(d.t, d.swAt[i], 0, 260)); if (d.swAt[i]) on = d.sw[i] ? q : 1 - q;
+    card(g, r.x, r.y, r.w, r.h, 11);
+    g.font(F15); if (g.tw(tr(TH[i], EN[i])) > 54) g.font(F13);
+    g.text(tr(TH[i], EN[i]), r.x + 10, r.y + 18, d.swHave[i] ? INK : FAINT);
+    float x = r.x + r.w - 41, y = r.y + 9;
+    if (!d.swHave[i]) { g.box(x, y, 32, 17, 8.5f, 0x1B2C3F, 0x1B2C3F); continue; }
+    g.box(x, y, 32, 17, 8.5f, mix(0xD23B4B, 0x36E08C, on), mix(0x94213A, 0x15A968, on)); g.rim(x, y, 32, 17, 8.5f, 0xFFFFFF, .4f);
+    g.disc(x + 8.5f + 15 * on, y + 8.5f, 6.4f, 0xFFFFFF);
   }
   if (d.params.empty()) {
-    g.setFont(F_S15); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-    ds(g, d.family == 4 ? tr("DALY แก้ได้เฉพาะสวิตช์ด้านบน", "DALY: only the switches above") : tr("ยังไม่ได้อ่านค่าจาก BMS", "Settings not read yet"), 240, 140);
-    if (d.family != 4) chip(g, R_READ.x, R_READ.y, R_READ.w, R_READ.h, tr("อ่านค่า", "Read"), c.accent, c.bg, F_B19);
-    return;
+    enter(g, d, 1);
+    g.font(F15); g.text(d.family == 4 ? tr("DALY แก้ได้เฉพาะสวิตช์ด้านบน", "DALY: only the switches above") : tr("ยังไม่ได้อ่านค่าจาก BMS", "Settings not read yet"), 240, 140, SOFT, CENTER);
+    if (d.family != 4) btn(g, d, R_READ, tr("อ่านค่า", "Read"), PRIMARY, F18);
+    g.group(); return;
   }
   int pages = ((int)d.params.size() + PROWS - 1) / PROWS;
-  chip(g, R_PPREV.x, R_PPREV.y, R_PPREV.w, R_PPREV.h, "<", c.card, d.paramPage ? c.text : c.muted, F_B19);
-  chip(g, R_PNEXT.x, R_PNEXT.y, R_PNEXT.w, R_PNEXT.h, ">", c.card, d.paramPage < pages - 1 ? c.text : c.muted, F_B19);
-  g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-  ds(g, std::to_string(d.paramPage + 1) + "/" + std::to_string(pages), 408, 61);
+  btn(g, d, R_PPREV, "<", d.paramPage ? PLAIN : OFF, F18); btn(g, d, R_PNEXT, ">", d.paramPage < pages - 1 ? PLAIN : OFF, F18);
+  g.font(F13); g.text(std::to_string(d.paramPage + 1) + "/" + std::to_string(pages), 410, 60, SOFT, CENTER);
   for (int k = 0; k < PROWS; k++) {
     int i = d.paramPage * PROWS + k;
     if (i >= (int)d.params.size()) break;
+    enter(g, d, 1 + k);
     const Param &p = d.params[i]; Rect r = rRow(k);
     const Issue *is = nullptr;
     for (auto &q : d.issues) if (q.idx == i && (!is || (q.bad && !is->bad))) is = &q;
-    uint16_t ic = is ? (is->bad ? c.bad : c.warn) : c.card;
-    g.fillRoundRect(r.x, r.y, r.w, r.h, 10, c.card);
-    if (is) g.fillRoundRect(r.x, r.y, 6, r.h, 3, ic);
-    g.setFont(F_S15); g.setTextColor(is ? (is->bad ? g.color565(255, 138, 140) : c.warn) : c.text, c.card); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    if (tw(g, tr(p.th, p.en)) > 192) g.setFont(F_S12);
-    ds(g, tr(p.th, p.en), r.x + 13, r.y + 15);
-    g.setFont(F_S12); g.setTextColor(c.muted, c.card);
-    ds(g, p.have ? std::string(tr("ตอนนี้ ", "Now ")) + fmt(p.cur, p.dec) + " " + p.unit : tr("ยังไม่ได้อ่าน", "Not read"), r.x + 13, r.y + 34);
+    Col ic = is ? (is->bad ? RED : AMBER) : INK;
+    if (is) g.aura(r.x, r.y, r.w, r.h, 11, 6, ic, .10f + .16f * beat(d, 1700));
+    card(g, r.x, r.y, r.w, r.h, 11, is ? mix(CARD0, ic, .20f) : CARD0, is ? mix(CARD1, ic, .10f) : CARD1);
+    if (is) g.rim(r.x, r.y, r.w, r.h, 11, ic, .8f);
+    g.font(F15); if (g.tw(tr(p.th, p.en)) > 196) g.font(F13);
+    g.text(tr(p.th, p.en), r.x + 13, r.y + 14, is ? mix(ic, 0xFFFFFF, .35f) : INK);
+    g.font(F13); g.text(p.have ? std::string(tr("ตอนนี้ ", "Now ")) + fmt(p.cur, p.dec) + " " + p.unit : tr("ยังไม่ได้อ่าน", "Not read"), r.x + 13, r.y + 32, SOFT);
     if (!p.have) continue;
     bool ch = d.pset[i];
-    Rect m = rMinus(k), q = rPlus(k), z = rSet(k);
-    chip(g, m.x, m.y + 4, m.w, m.h - 8, "-", c.line, c.text, F_B19);
-    chip(g, q.x, q.y + 4, q.w, q.h - 8, "+", c.line, c.text, F_B19);
-    g.setFont(F_B19); g.setTextColor(ch ? c.accent : c.text, c.card); g.setTextDatum(lgfx::textdatum_t::middle_center);
-    ds(g, fmt(ch ? d.pend[i] : p.cur, p.dec), 305, r.y + r.h / 2 + 1);
-    chip(g, z.x + 2, z.y + 4, z.w - 7, z.h - 8, L(T_WRITE), ch ? c.accent : c.card2, ch ? c.bg : c.muted, F_S15);
+    btn(g, d, rMinus(k), "-", PLAIN, F18, 5); btn(g, d, rPlus(k), "+", PLAIN, F18, 5);
+    g.font(F18); g.text(fmt(ch ? d.pend[i] : p.cur, p.dec), 306, r.y + r.h / 2 + 1, ch ? MINT : INK, CENTER);
+    btn(g, d, rSet(k), L(T_WRITE), ch ? PRIMARY : OFF, F15, 5);
   }
+  g.group();
 }
 
 // ---- CONNECT: Bluetooth scan result ----
-template <class G> void pageConnect(G &g, const Theme &c, const SvcData &d) {
-  chip(g, R_SCAN.x, R_SCAN.y, R_SCAN.w, R_SCAN.h, d.scanning ? tr("กำลังค้นหา...", "Scanning...") : tr("ค้นหา", "Scan"), d.scanning ? c.card : c.accent, d.scanning ? c.text : c.bg, F_S15);
-  chip(g, R_AUTO.x, R_AUTO.y, R_AUTO.w, R_AUTO.h, tr("หาอัตโนมัติ", "Auto find"), c.card, c.text, F_S15);
-  chip(g, R_STOP.x, R_STOP.y, R_STOP.w, R_STOP.h, tr("ตัดการต่อ", "Disconnect"), c.card, d.mac.empty() ? c.muted : c.text, F_S15);
+inline void pageConnect(Gfx &g, const SvcData &d) {
+  enter(g, d, 0);
+  btn(g, d, R_SCAN, d.scanning ? tr("กำลังค้นหา...", "Scanning...") : tr("ค้นหา", "Scan"), d.scanning ? PLAIN : PRIMARY);
+  btn(g, d, R_AUTO, tr("หาอัตโนมัติ", "Auto find"), PLAIN); btn(g, d, R_STOP, tr("ตัดการต่อ", "Disconnect"), d.mac.empty() ? OFF : PLAIN);
   if (d.devs.empty()) {
-    g.setFont(F_S15); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-    ds(g, d.scanning ? tr("กำลังค้นหาบลูทูธ ใช้เวลาสักครู่", "Looking for Bluetooth devices") : tr("กด ค้นหา เพื่อหา BMS ใกล้ตัว", "Press Scan to find a BMS nearby"), 240, 150);
-    g.setFont(F_S12); ds(g, tr("ปิดแอป BMS ในมือถือก่อน ไม่งั้นจะต่อไม่ได้", "Close the BMS app on your phone first"), 240, 182);
-    return;
+    enter(g, d, 1);
+    const float cx = 240, cy = 158;
+    for (int k = 0; k < 3; k++) { float p = d.scanning ? loop(d, 2400) + k / 3.f : k / 3.f + .2f; p -= std::floor(p); g.ring(cx, cy, 16 + 44 * p, 1.8f, 0, 1, MINT, SKY, (1 - p) * (d.scanning ? .9f : .3f)); }
+    g.glow(cx, cy, 34, SKY, .5f); g.disc(cx, cy, 15, 0x1D6FD1);
+    g.line(cx, cy - 8, cx, cy + 8, 2, INK); g.line(cx, cy - 8, cx + 4.5f, cy - 4, 2, INK); g.line(cx + 4.5f, cy - 4, cx - 4.5f, cy + 4, 2, INK); g.line(cx, cy + 8, cx + 4.5f, cy + 4, 2, INK); g.line(cx + 4.5f, cy + 4, cx - 4.5f, cy - 4, 2, INK);
+    g.font(F15); g.text(d.scanning ? tr("กำลังค้นหา BMS ใกล้ตัว", "Looking for a BMS nearby") : tr("กด ค้นหา เพื่อหา BMS ใกล้ตัว", "Press Scan to find a BMS nearby"), 240, 232, INK, CENTER);
+    g.font(F13); g.text(tr("ปิดแอป BMS ในมือถือก่อน ไม่งั้นจะต่อไม่ได้", "Close the BMS app on your phone first"), 240, 252, SOFT, CENTER);
+    g.group(); return;
   }
   for (int k = 0; k < DROWS; k++) {
     int i = d.devPage * DROWS + k;
     if (i >= (int)d.devs.size()) break;
-    const Dev &v = d.devs[i]; Rect r = rDev(k);
-    bool cur = v.mac == d.mac;
-    g.fillRoundRect(r.x, r.y, r.w, r.h, 10, cur ? c.line : c.card);
-    if (v.candidate) g.fillRoundRect(r.x, r.y, 6, r.h, 3, c.accent);
-    g.setFont(F_S15); g.setTextColor(v.candidate ? c.text : c.muted, cur ? c.line : c.card); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    ds(g, v.name.empty() ? tr("(ไม่มีชื่อ)", "(no name)") : v.name.size() > 24 ? v.name.substr(0, 24) : v.name, r.x + 14, r.y + 14);
-    g.setFont(F_S12); g.setTextColor(c.muted, cur ? c.line : c.card); ds(g, v.mac, r.x + 14, r.y + 31);
-    g.setTextDatum(lgfx::textdatum_t::middle_right);
-    ds(g, cur ? (d.live ? L(T_CONNECTED) : tr("กำลังต่อ...", "Connecting...")) : std::to_string(v.rssi) + " dBm", r.x + r.w - 12, r.y + r.h / 2);
+    enter(g, d, 1 + k);
+    const Dev &v = d.devs[i]; Rect r = rDev(k); bool cur = v.mac == d.mac;
+    card(g, r.x, r.y, r.w, r.h, 11, cur ? 0x1C5560 : CARD0, cur ? 0x103040 : CARD1);
+    if (cur) g.rim(r.x, r.y, r.w, r.h, 11, MINT, .9f);
+    for (int b = 0; b < 4; b++) { bool on = v.rssi > -92 + b * 12; g.line(r.x + 16 + b * 6, r.y + 28, r.x + 16 + b * 6, r.y + 24 - b * 4, 3.2f, on ? (v.candidate ? MINT : SOFT) : 0x2B4058); }
+    g.font(F15); g.text(v.name.empty() ? tr("(ไม่มีชื่อ)", "(no name)") : v.name.size() > 24 ? v.name.substr(0, 24) : v.name, r.x + 50, r.y + 13, v.candidate ? INK : SOFT);
+    g.font(F13); g.text(v.mac, r.x + 50, r.y + 30, SOFT);
+    if (cur && !d.live) { g.ring(r.x + r.w - 20, r.y + 20, 8, 2.4f, loop(d, 1000), loop(d, 1000) + .6f, 0x1B3147, MINT); g.text(tr("กำลังต่อ", "Connecting"), r.x + r.w - 38, r.y + 21, INK, RIGHT); }
+    else g.text(cur ? L(T_CONNECTED) : v.candidate ? tr("แตะเพื่อต่อ", "Tap to connect") : std::to_string(v.rssi) + " dBm", r.x + r.w - 14, r.y + 21, cur ? OKG : v.candidate ? 0x7DFFE2 : SOFT, RIGHT);
   }
-  if (d.devs.size() > DROWS) {
-    chip(g, R_DUP.x, R_DUP.y, R_DUP.w, R_DUP.h, "<", c.card, d.devPage ? c.text : c.muted, F_B19);
-    chip(g, R_DDOWN.x, R_DDOWN.y, R_DDOWN.w, R_DDOWN.h, ">", c.card, (d.devPage + 1) * DROWS < (int)d.devs.size() ? c.text : c.muted, F_B19);
-  }
+  if (d.devs.size() > DROWS) { enter(g, d, 2); btn(g, d, R_DUP, "<", d.devPage ? PLAIN : OFF, F18); btn(g, d, R_DDOWN, ">", (d.devPage + 1) * DROWS < (int)d.devs.size() ? PLAIN : OFF, F18); }
+  g.group();
 }
 
-template <class G> void pageSetup(G &g, const Theme &c, const SvcData &d) {
-  struct Row { const char *k; std::string v; };
-  Row rows[5] = {{L(T_SELECT_BMS), d.connected ? d.model : L(T_NOT_CONNECTED)}, {L(T_LANGUAGE), uiLang ? "English" : "ไทย"},
-                 {L(T_BRIGHTNESS), std::to_string(d.bright) + " / 5"}, {L(T_RESTART), d.firmware}, {tr("ตั้งความแม่นจอสัมผัส", "Calibrate touch"), ""}};
+inline void pageSetup(Gfx &g, const SvcData &d) {
+  struct Row { const char *k; std::string v; } rows[5] = {{L(T_SELECT_BMS), d.connected ? d.model : L(T_NOT_CONNECTED)}, {L(T_LANGUAGE), uiLang ? "English" : "ไทย"},
+                 {L(T_BRIGHTNESS), ""}, {L(T_RESTART), d.firmware}, {tr("ตั้งความแม่นจอสัมผัส", "Calibrate touch"), ""}};
   for (int i = 0; i < (d.canCal ? 5 : 4); i++) {
-    Rect r = rSetup(i);
-    g.fillRoundRect(r.x, r.y, r.w, r.h, 12, c.card);
-    g.setFont(F_S15); g.setTextColor(c.text, c.card); g.setTextDatum(lgfx::textdatum_t::middle_left);
-    ds(g, rows[i].k, r.x + 16, r.y + r.h / 2);
-    g.setTextColor(i == 3 ? c.muted : c.accent, c.card); g.setTextDatum(lgfx::textdatum_t::middle_right);
-    ds(g, rows[i].v + (i == 3 ? "" : "  >"), r.x + r.w - 16, r.y + r.h / 2);
+    enter(g, d, i);
+    Rect r = rSetup(i); card(g, r.x, r.y, r.w, r.h, 12);
+    if (d.tapAt && r.hit(d.tapX, d.tapY)) { float p = 1 - since(d.t, d.tapAt, 0, 260); if (p > 0) g.box(r.x, r.y, r.w, r.h, 12, MINT, MINT, p * .25f); }
+    g.font(F15); g.text(rows[i].k, r.x + 16, r.y + 21, INK);
+    if (i == 2) for (int b = 0; b < 5; b++) { bool on = b < d.bright; float x = r.x + r.w - 140 + b * 21; g.box(x, r.y + 14, 17, 12, 4, on ? 0x4DF5D2 : 0x22374D, on ? 0x17B9A6 : 0x192A3C); }
+    else g.text(rows[i].v, r.x + r.w - (i == 3 ? 16 : 32), r.y + 21, i == 3 ? SOFT : 0x7DFFE2, RIGHT);
+    if (i != 3) { float x = r.x + r.w - 17, y = r.y + 20; g.line(x - 2, y - 5, x + 3, y, 2, SOFT); g.line(x + 3, y, x - 2, y + 5, 2, SOFT); }
   }
+  g.group();
 }
 
-template <class G> void overlay(G &g, const Theme &c, const SvcData &d) {
+inline void overlay(Gfx &g, const SvcData &d) {
   if (d.dlg.active) {
-    g.fillRoundRect(36, 60, 408, 196, 18, c.accent);
-    g.fillRoundRect(38, 62, 404, 192, 16, c.card2);
-    g.setTextDatum(lgfx::textdatum_t::middle_center);
-    g.setFont(F_S15); g.setTextColor(c.muted, c.card2); ds(g, d.dlg.title, 240, 86);
-    g.setFont(d.dlg.kind == 0 ? F_B27 : F_B19); // the 27 px font has no Thai
-    if (tw(g, d.dlg.line) > 380) g.setFont(F_B19);
-    g.setTextColor(c.text, c.card2); ds(g, d.dlg.line, 240, 122);
-    g.setFont(F_S12); g.setTextColor(c.warn, c.card2); ds(g, d.dlg.note, 240, 160);
-    chip(g, R_NO.x, R_NO.y, R_NO.w, R_NO.h, L(T_CANCEL), c.card, c.text, F_B19);
-    chip(g, R_YES.x, R_YES.y, R_YES.w, R_YES.h, L(T_CONFIRM), c.accent, c.bg, F_B19);
+    float e = out3(since(d.t, d.dlgAt, 0, 240));
+    g.group(); g.dim(.62f * e); g.group((1 - e) * 26, e);
+    g.aura(40, 58, 400, 196, 20, 16, SKY, .22f); g.box(40, 58, 400, 196, 20, 0x223A54, 0x0E1A29); g.rim(40, 58, 400, 196, 20, 0xB5DCFF, .75f, 1.2f);
+    g.font(F15); g.text(d.dlg.title, 240, 82, SOFT, CENTER);
+    size_t k = d.dlg.line.find("  >  ");
+    g.font(F26); bool big = d.dlg.kind == 0 && g.tw(d.dlg.line) < 350; g.font(big ? F26 : F18);
+    if (k == std::string::npos) g.text(d.dlg.line, 240, 120, INK, CENTER);
+    else { // old value, arrow, new value
+      std::string a = d.dlg.line.substr(0, k), b = d.dlg.line.substr(k + 5); int wa = g.tw(a), wb = g.tw(b), x = 240 - (wa + wb + 54) / 2;
+      g.text(a, x, 120, SOFT); g.text(b, x + wa + 54, 120, 0x7DFFE2);
+      float ax = x + wa + 16; g.line(ax, 120, ax + 20, 120, 2.4f, SOFT); g.line(ax + 14, 114, ax + 20, 120, 2.4f, SOFT); g.line(ax + 14, 126, ax + 20, 120, 2.4f, SOFT);
+    }
+    g.font(F13); g.text(d.dlg.note, 240, 158, AMBER, CENTER);
+    btn(g, d, R_NO, L(T_CANCEL), PLAIN, F18); btn(g, d, R_YES, L(T_CONFIRM), PRIMARY, F18);
+    g.group();
   } else if (!d.toast.empty()) {
-    uint16_t bg = d.toastKind == 1 ? c.good : d.toastKind == 2 ? c.bad : c.line;
-    g.fillRoundRect(12, 236, 456, 38, 12, bg);
-    g.setFont(F_S15); g.setTextColor(d.toastKind == 1 ? c.bg : c.text, bg); g.setTextDatum(lgfx::textdatum_t::middle_center);
-    if (tw(g, d.toast) > 436) g.setFont(F_S12);
-    ds(g, d.toast, 240, 256);
+    float e = back(since(d.t, d.toastAt, 0, 320));
+    Col c0 = d.toastKind == 1 ? 0x45E896 : d.toastKind == 2 ? 0xF2505A : 0x35536F, c1 = d.toastKind == 1 ? 0x17A864 : d.toastKind == 2 ? 0xAE2238 : 0x1D3247, ink = d.toastKind == 1 ? 0x03240F : 0xFFFFFF;
+    g.group((1 - e) * 30, unit(e));
+    g.aura(20, 222, 440, 38, 14, 10, c0, .28f); g.box(20, 222, 440, 38, 14, c0, c1); g.rim(20, 222, 440, 38, 14, 0xFFFFFF, .5f);
+    if (d.toastKind == 0) g.ring(42, 241, 8, 2.4f, loop(d, 1000), loop(d, 1000) + .6f, c1, 0xFFFFFF);
+    else if (d.toastKind == 1) { g.line(36, 241, 40, 245, 2.6f, ink); g.line(40, 245, 48, 236, 2.6f, ink); }
+    else { g.line(37, 236, 47, 246, 2.6f, ink); g.line(47, 236, 37, 246, 2.6f, ink); }
+    g.font(F15); if (g.tw(d.toast) > 390) g.font(F13);
+    g.text(d.toast, 60, 242, ink); g.group();
   }
+  if (d.tapAt) { float p = since(d.t, d.tapAt, 0, 340); if (p < 1) g.glow(d.tapX, d.tapY, 12 + 34 * out3(p), 0xBFFFF2, .34f * (1 - p)); }
 }
 
-template <class G> void render(G &g, const Theme &c, const SvcData &d, int page) {
-  g.fillScreen(c.bg);
-  header(g, c, d);
+inline void render(Gfx &g, const SvcData &d, int page) {
+  g.group();
+  g.backdrop(0x101E2F, 0x04080E, 112, 130, 330, 0x1D6C8C, .42f);
+  header(g, d);
   switch (page) {
-    case PG_HOME: pageHome(g, c, d); break;
-    case PG_CELLS: pageCells(g, c, d); break;
-    case PG_LOAD: pageLoad(g, c, d); break;
-    case PG_PARAM: pageParam(g, c, d); break;
-    case PG_CODES: pageCodes(g, c, d); break;
-    case PG_SETUP: pageSetup(g, c, d); break;
-    case PG_CONNECT: pageConnect(g, c, d); break;
+    case PG_HOME: pageHome(g, d); break;
+    case PG_CELLS: pageCells(g, d); break;
+    case PG_LOAD: pageLoad(g, d); break;
+    case PG_PARAM: pageParam(g, d); break;
+    case PG_CODES: pageCodes(g, d); break;
+    case PG_SETUP: pageSetup(g, d); break;
+    case PG_CONNECT: pageConnect(g, d); break;
   }
-  tabs(g, c, page == PG_CONNECT ? PG_SETUP : page);
-  overlay(g, c, d);
+  g.group();
+  tabs(g, d, page == PG_CONNECT ? PG_SETUP : page);
+  overlay(g, d);
 }
 
+// ---- power-on: the bolt strikes, the name opens out from it ----
+static const uint32_t SPLASH_MS = 2700;
+inline void splash(Gfx &g, uint32_t t) {
+  auto s = [&](int a, int n) { return unit((float(t) - a) / n); };
+  float out = s(2450, 250), fl = s(330, 60) * (1 - out3(s(390, 620)));
+  const int X = 66, Y = 98; const float bx = X + LOGO_L_BX + 39, by = Y + LOGO_L_BY + 44;
+  g.group();
+  g.backdrop(0x0B1522, 0x030509, int(bx), int(by), 360, 0x2A6FA0, .10f + .30f * out3(s(330, 700)) + .5f * fl);
+  g.glow(bx, by, 150, GOLD, .16f * s(330, 200) + .5f * fl);
+  for (int k = 0; k < 2; k++) { float p = out3(s(350 + k * 110, 900)); if (p > 0 && p < 1) g.ring(bx, by, 30 + 230 * p, 2.5f - k, 0, 1, GOLD, 0xFFF3C0, (1 - p) * .75f); }
+  if (t >= 370) {
+    float cut = 24 + 210 * out3(s(370, 620)), sw = t < 1150 || t > 1900 ? -1000 : X - 60 + (t - 1150) * .62f;
+    g.mask(LOGO_L_LET, X, Y + LOGO_L_LY, 0xFFFFFF, 0xA9BED2, 1, sw, bx, cut);
+  }
+  float in = s(120, 220); in = in * in; // falls along its own slant
+  if (t > 100) {
+    float ox = (1 - in) * 120, oy = -(1 - in) * 190;
+    if (in < 1) g.line(bx + ox, by + oy, bx + ox + 70, by + oy - 110, 7, GOLD, .35f * in);
+    g.mask(LOGO_L_BOLT, X + LOGO_L_BX + ox, Y + LOGO_L_BY + oy, mix(0xFFE672, 0xFFFFFF, fl), mix(0xFFA900, 0xFFFFFF, fl), 1, t < 1150 || t > 1900 ? -1000 : X - 60 + (t - 1150) * .62f);
+  }
+  float a = s(850, 400); g.group((1 - out3(a)) * 10, a);
+  g.font(F15); static const char *const W = "SERVICE"; for (int i = 0; i < 7; i++) g.text(std::string(1, W[i]), 240 + (i - 3) * 24, 214, 0xC9D8E6, CENTER);
+  g.line(150, 246, 330, 246, 3, 0x1B2C3F); float p = out3(s(900, 1500)); if (p > 0) { g.line(150, 246, 150 + 180 * p, 246, 3, MINT); g.glow(150 + 180 * p, 246, 12, MINT, .7f); }
+  g.group();
+  if (out > 0) g.dim(out);
+}
 } // namespace svc

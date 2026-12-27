@@ -5,13 +5,14 @@
 #include <LovyanGFX.hpp>
 #include "../tools/sim/sim_lgfx.h"
 #include "../src/service/svc_app.h"
-#include "../src/service/svc_strip.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace svc;
 static LGFX tft;
-static Theme TH;
-static int n = 0;
+static Gfx G; // full pictures
+static Gfx S; // strips, like the board
+static std::vector<uint8_t> full(480 * 320 * 3), part(480 * 40 * 3);
+static int n = 0, wide = 0;
 #define CHECK(x) do { n++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
 struct Fake : Backend {
@@ -35,58 +36,54 @@ struct Fake : Backend {
     a->update(t);
   }
 };
-static void save(const std::string &f) {
-  FILE *o = fopen(f.c_str(), "wb"); fprintf(o, "P6 480 320 255\n");
-  for (int y = 0; y < 320; y++) for (int x = 0; x < 480; x++) { auto c = tft.readPixelRGB(x, y); uint8_t b[3] = {c.r, c.g, c.b}; fwrite(b, 3, 1, o); }
+static void save(const std::string &f) { // what the 16-bit panel shows
+  FILE *o = fopen(f.c_str(), "wb"); fprintf(o, "P6 480 320 255\n"); uint16_t r[480];
+  for (int y = 0; y < 320; y++) { Gfx::to565(&full[y * 1440], r, 0, y, 480); for (int x = 0; x < 480; x++) { uint16_t c = r[x] >> 8 | r[x] << 8; uint8_t b[3] = {uint8_t((c >> 11) * 255 / 31), uint8_t((c >> 5 & 63) * 255 / 63), uint8_t((c & 31) * 255 / 31)}; fwrite(b, 3, 1, o); } }
   fclose(o);
 }
 // every character on screen must exist in the font it is drawn with
-struct GlyphG : StripG<LGFX> {
-  const lgfx::VLWfont *f = nullptr;
-  GlyphG() : StripG<LGFX>(tft, 40) {}
-  void setFont(const lgfx::IFont *x) { f = static_cast<const lgfx::VLWfont *>(x); StripG<LGFX>::setFont(x); }
-  void drawString(const char *t, int, int) {
-    for (const uint8_t *p = (const uint8_t *)t; *p;) {
-      uint16_t u = *p < 0x80 ? *p : *p < 0xE0 ? (*p & 31) << 6 | (p[1] & 63) : (*p & 15) << 12 | (p[1] & 63) << 6 | (p[2] & 63), ix;
-      p += *p < 0x80 ? 1 : *p < 0xE0 ? 2 : 3;
-      if (u == ' ') continue;
-      n++; if (!f->getUnicodeIndex(u, &ix)) { printf("FAIL no glyph U+%04X in \"%s\"\n", u, t); exit(1); }
-    }
+static void glyphs(const lgfx::IFont *ff, const char *t) {
+  auto f = static_cast<const lgfx::VLWfont *>(ff);
+  for (const uint8_t *p = (const uint8_t *)t; *p;) {
+    uint16_t u = *p < 0x80 ? *p : *p < 0xE0 ? (*p & 31) << 6 | (p[1] & 63) : (*p & 15) << 12 | (p[1] & 63) << 6 | (p[2] & 63), ix;
+    p += *p < 0x80 ? 1 : *p < 0xE0 ? 2 : 3;
+    if (u == ' ') continue;
+    n++; if (!f->getUnicodeIndex(u, &ix)) { printf("FAIL no glyph U+%04X in \"%s\"\n", u, t); exit(1); }
   }
-};
-static std::string dir;
-static void shot(App &a, const char *name) {
-  int keep = uiLang;
-  for (int l = 0; l < 2; l++) {
-    // dialogs/toasts hold text made in one language: only draw that one
-    if (l != keep && (a.d.dlg.active || !a.d.toast.empty())) continue;
-    uiLang = l; { GlyphG q; render(q, TH, a.d, a.page); }
-    render(tft, TH, a.d, a.page);
-    save(dir + "/" + name + (l ? "_en" : "_th") + ".ppm");
-    // same page through the strips, at every strip height, must be identical
-    std::vector<uint16_t> full(480 * 320);
-    for (int y = 0; y < 320; y++) for (int x = 0; x < 480; x++) full[y * 480 + x] = tft.readPixel(x, y);
-    for (int sh : {40, 20, 10}) {
-      LGFX_Sprite sp(&tft); sp.setColorDepth(16); CHECK(sp.createSprite(480, sh));
-      StripG<LGFX> g(tft, sh);
-      for (int i = 0; i * sh < 320; i++) {
-        g.target(&sp, i * sh); render(g, TH, a.d, a.page);
-        int bad = 0;
-        for (int y = 0; y < sh; y++) for (int x = 0; x < 480; x++) bad += sp.readPixel(x, y) != full[(i * sh + y) * 480 + x];
-        if (bad) printf("%s strip %d/%d: %d px differ\n", name, i, sh, bad);
-        CHECK(bad == 0);
-      }
-    }
-  }
-  uiLang = keep;
 }
-static uint32_t hashOf(App &a, int strip) { StripG<LGFX> g(tft, 40); render(g, TH, a.d, a.page); return g.H[strip]; }
+static std::string dir;
+static void strips(App &a, const char *name) { // strips of any height and column cut give the same picture
+  for (int sh : {40, 20}) for (int i = 0; i * sh < 320; i++) for (int cut : {0, 1}) {
+    int x0 = cut ? 80 * (1 + i % 3) : 0, x1 = cut ? x0 + 160 : 480;
+    std::fill(part.begin(), part.end(), 7);
+    S.paint(part.data(), i * sh, sh, x0, x1); render(S, a.d, a.page);
+    int bad = 0, spill = 0;
+    for (int y = 0; y < sh; y++) for (int x = 0; x < 480; x++) for (int c = 0; c < 3; c++) {
+      uint8_t v = part[(y * 480 + x) * 3 + c];
+      if (x >= x0 && x < x1) bad += v != full[((i * sh + y) * 480 + x) * 3 + c]; else spill += v != 7;
+    }
+    if (bad || spill) printf("%s strip %d/%d cut %d: %d differ, %d spilled\n", name, i, sh, cut, bad, spill);
+    CHECK(!bad && !spill);
+  }
+}
+static void shot(App &a, const char *name) {
+  int keep = uiLang; uint32_t t0 = a.d.t;
+  a.d.t += 2300; // motion has come to rest
+  for (int l = 0; l < 2; l++) {
+    if (l != keep && (a.d.dlg.active || !a.d.toast.empty())) continue;
+    uiLang = l; G.spy = glyphs; G.paint(full.data(), 0, 320); render(G, a.d, a.page); G.spy = nullptr;
+    save(dir + "/" + name + (l ? "_en" : "_th") + ".ppm");
+    strips(a, name);
+  }
+  uiLang = keep; a.d.t = t0;
+}
+static uint32_t hashOf(App &a, int row, int col) { S.measure(); render(S, a.d, a.page); return S.hash[row][col]; }
 static void at(App &a, Rect r) { a.tap(r.x + r.w / 2, r.y + r.h / 2); }
-static void tab(App &a, int i) { a.tap(i * 80 + 40, 300); }
+static void tab(App &a, int i) { a.tap(8 + i * 77 + 38, 300); }
 
 int main(int argc, char **argv) {
   dir = argc > 1 ? argv[1] : "/tmp/svcout";
-  tft.init(); fontsInit(); TH = mk(tft);
+  fontsInit();
   Fake f; App a(f); f.a = &a; uint32_t t = 1000;
   float ok[15] = {4.20, 4.10, 3.00, 3.20, 2.80, 3.90, .010, 2.0, 20, 60, 60, 65, 0, 80, 40};
   for (int i = 0; i < 15; i++) f.jk.v[i] = ok[i];
@@ -121,7 +118,7 @@ int main(int argc, char **argv) {
   at(a, R_AUTO); CHECK(f.autos == 1); at(a, R_STOP); CHECK(f.stops == 1); at(a, R_SCAN); CHECK(f.scans == 2);
   d.toast.clear(); f.push(t); shot(a, "03_connect_list");
   at(a, rDev(1)); CHECK(f.mac == "C8:47:80:11:22:34"); f.push(t); CHECK(a.page == PG_CONNECT);
-  f.linked = true; f.push(t += 500); CHECK(a.page == PG_HOME); // connected -> back to the result page
+  f.linked = true; f.push(t += 500); CHECK(a.page == PG_HOME && d.toast.empty()); // connected -> back to the result page
   f.push(t += 6000); shot(a, "04_home_ok"); CHECK(alerts(d).empty());
 
   // --- tabs
@@ -177,12 +174,23 @@ int main(int argc, char **argv) {
   // DALY
   tab(a, PG_PARAM); d.family = 4; d.params.clear(); shot(a, "21_param_daly");
   // every note and refusal text can be drawn, in both languages
-  { GlyphG q; q.setFont(F_S12); auto all = checkParams(P({{0, 4.28f}, {2, 2.5f}, {4, 2.3f}, {6, .05f}, {8, 60}, {9, 150}, {10, 65}, {11, 75}, {12, -20}}), 1, 3.3f, 80);
+  { auto all = checkParams(P({{0, 4.28f}, {2, 2.5f}, {4, 2.3f}, {6, .05f}, {8, 60}, {9, 150}, {10, 65}, {11, 75}, {12, -20}}), 1, 3.3f, 80);
     for (auto v : {all, checkParams(P({{0, 3.7f}, {2, 3.2f}}), 1, 3.8f, 60), checkParams(P({{0, 3.7f}, {2, 2.4f}}), 1, 3.3f, 60), checkParams(P({{0, 3.9f}}), 1, 3.3f, 60)})
-      for (auto &i : v) for (auto &s : {i.th, i.en}) { ds(q, s, 0, 0); tft.setFont(F_S12); CHECK(tw(tft, s) < 245); }
-    q.setFont(F_S15); for (auto e : {"out of safe range", "OVP must be above OVP recovery", "UVP must be above power off", "balance start above OVP", "BMS not connected", "busy, try again"}) { std::string s = reason(e); CHECK(s != e); ds(q, s, 0, 0); } }
+      for (auto &i : v) for (auto &s : {i.th, i.en}) { G.font(F13); glyphs(F13, thai(s).c_str()); if (G.tw(s) >= 205) printf("WIDE %d %s\n", G.tw(s), s.c_str()); wide += G.tw(s) >= 205; }
+    for (auto e : {"out of safe range", "OVP must be above OVP recovery", "UVP must be above power off", "balance start above OVP", "BMS not connected", "busy, try again"}) { std::string s = reason(e); CHECK(s != e); glyphs(F15, thai(s).c_str()); } }
   uiLang = 1; tab(a, PG_PARAM); d.family = 1; f.push(t); at(a, rSwitch(0)); shot(a, "23_switch"); at(a, R_NO); at(a, rPlus(1)); at(a, rSet(1)); shot(a, "24_confirm"); at(a, R_NO); uiLang = 0;
   // only the changed strips are redrawn
-  tab(a, PG_HOME); f.push(t); uint32_t h0 = hashOf(a, 0), h1 = hashOf(a, 1), h2 = hashOf(a, 2); d.current = -5; CHECK(hashOf(a, 0) == h0); CHECK(hashOf(a, 2) != h2); (void)h1;
+  tab(a, PG_HOME); f.push(t); d.calm = true; d.t += 5000; uint32_t h0 = hashOf(a, 0, 0), h2 = hashOf(a, 2, 4), h3 = hashOf(a, 7, 5); d.current = -5; CHECK(hashOf(a, 0, 0) == h0 && hashOf(a, 7, 5) == h3 && hashOf(a, 2, 4) != h2); d.calm = false;
+  // a picture in the middle of every movement still paints the same in strips
+  for (int p = 0; p < PG_COUNT; p++) { a.page = p; for (int q : {0, 90, 210, 400, 777, 2900}) { d.t = d.pageAt + q; G.paint(full.data(), 0, 320); render(G, d, p); strips(a, "motion"); } }
+  // what moves is found by the measuring pass: painting only the changed tiles gives the right picture
+  a.page = PG_HOME; f.push(t += 20000); d.t = d.pageAt + 9000; std::vector<uint8_t> scr(480 * 320 * 3); uint32_t old[8][6];
+  G.paint(scr.data(), 0, 320); render(G, d, a.page); S.measure(); render(S, d, a.page); memcpy(old, S.hash, sizeof old);
+  long painted = 0, frames = 0;
+  for (int k = 1; k <= 60; k++) { d.t += 41; frames++; S.measure(); render(S, d, a.page); uint32_t now[8][6]; memcpy(now, S.hash, sizeof now);
+    for (int j = 0; j < 8; j++) for (int i = 0; i < 6; i++) if (now[j][i] != old[j][i]) { painted++; G.paint(scr.data() + j * 40 * 1440, j * 40, 40, i * 80, i * 80 + 80); render(G, d, a.page); }
+    memcpy(old, now, sizeof old); G.paint(full.data(), 0, 320); render(G, d, a.page); CHECK(full == scr); }
+  printf("home repaints %.1f of 48 tiles a frame\n", painted / double(frames));
+  CHECK(wide == 0);
   printf("svc_test: %d checks OK\n", n);
 }
