@@ -47,7 +47,7 @@ struct Pace {
   void add(int page, uint32_t sincePage, float cost) {
     if (slow[page] || sincePage < 1300 || cost <= 0) return; // page entrances repaint a lot, not typical
     ms[page] = n[page] ? ms[page] * .85f + cost * .15f : cost;
-    if (++n[page] >= 12) { shown = ms[page]; if (ms[page] > 130) slow[page] = true; }
+    if (++n[page] >= 12) { shown = ms[page]; if (ms[page] > 70) slow[page] = true; }
   }
 };
 

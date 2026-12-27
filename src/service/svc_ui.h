@@ -103,6 +103,7 @@ struct SvcData {
   uint32_t t = 0, pageAt = 0, dlgAt = 0, toastAt = 0, tapAt = 0, swAt[3] = {0, 0, 0};
   int prevTab = 0, tapX = 0, tapY = 0;
   bool calm = false; // slow board: no endless motion
+  bool lite = false; // slower panel (CYD): only small things move
   static const int HN = 72;
   float hv[HN] = {0}, hi[HN] = {0}, hd[HN] = {0}; int hn = 0; // last readings, twice a second
 };
@@ -184,8 +185,8 @@ inline float back(float v) { v = unit(v) - 1; return 1 + v * v * (2.3f * v + 1.3
 inline float since(uint32_t t, uint32_t at, int delay, int dur) { return unit((float(int32_t(t - at)) - delay) / dur); }
 inline float loop(const SvcData &d, int period) { return d.calm ? .25f : float(d.t % period) / period; }
 inline float beat(const SvcData &d, int period) { return .5f + .5f * std::sin(loop(d, period) * 6.2831853f); }
-// entrance of the k-th block of a page
-inline float enter(Gfx &g, const SvcData &d, int k) { float e = out3(since(d.t, d.pageAt, 40 + k * 45, 320)); g.group((1 - e) * 16, e); return e; }
+// Pages appear at once: repainting a whole page again and again is what makes a small board feel slow.
+// Motion is kept for small things: a pressed button, the tab marker, a level, a warning.
 
 inline void card(Gfx &g, float x, float y, float w, float h, float r = 12, Col c0 = CARD0, Col c1 = CARD1) {
   g.box(x, y, w, h, r, c0, c1); g.rim(x, y, w, h, r, EDGE, .42f);
@@ -241,7 +242,7 @@ inline void tabs(Gfx &g, const SvcData &d, int page) {
   card(g, 8, 267, 464, 47, 15, 0x1A2E44, 0x0C1623);
   const float w = 464 / float(PG_TABS);
   auto mid = [&](float i) { return 8 + w * (i + .5f); };
-  float e = out3(since(d.t, d.pageAt, 0, 300)), px = mid(d.prevTab + (page - d.prevTab) * e);
+  float e = out3(since(d.t, d.pageAt, -60, 240)), px = mid(d.prevTab + (page - d.prevTab) * e);
   g.aura(px - 34, 271, 68, 39, 12, 10, MINT, .16f);
   g.box(px - 34, 271, 68, 39, 12, 0x1F6F74, 0x123B48, .95f); g.rim(px - 34, 271, 68, 39, 12, MINT, .85f);
   for (int i = 0; i < PG_TABS; i++) {
@@ -267,20 +268,20 @@ inline void pageHome(Gfx &g, const SvcData &d) {
   int diff = mx > 0 ? int((mx - mn) * 1000 + .5f) : 0;
   bool live = d.live;
   const float cx = 112, cy = 143;
-  float e = out3(since(d.t, d.pageAt, 60, 900));
+  float e = d.lite || d.calm ? 1 : out3(since(d.t, d.pageAt, 0, 520));
   int soc = live ? int(d.soc + .5f) : -1;
   Col c0 = soc >= 0 && soc <= 15 ? REDD : soc >= 0 && soc <= 35 ? FIRE : SKY, c1 = soc >= 0 && soc <= 15 ? RED : soc >= 0 && soc <= 35 ? AMBER : MINT;
   g.group();
-  if (live) g.glow(cx, cy, 116, c1, .13f + .10f * beat(d, 3600));
+  if (live) g.glow(cx, cy, 116, c1, .18f);
   // one segment per cell around the ring, the weak one stands out
   int n = live && d.cellCount ? d.cellCount : 20;
   bool weak = live && diff > 40;
   for (int i = 0; i < n; i++) {
-    float gap = 5.f / 580, on = since(d.t, d.pageAt, 120 + i * 500 / n, 260);
+    float gap = 5.f / 580;
     bool low = weak && i == imn;
     float lv = live && mx > mn ? (d.cells[i] - mn) / (mx - mn) : .5f, r = 93 + (low ? 2 * beat(d, 1100) : 0);
     if (low) g.ring(cx, cy, r, 13, i / float(n) + gap, (i + 1) / float(n) - gap, FIRE, FIRE, .25f + .30f * beat(d, 1100));
-    g.ring(cx, cy, r, low ? 8 : 5, i / float(n) + gap, (i + 1) / float(n) - gap, low ? AMBER : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F, low ? FIRE : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F, on);
+    g.ring(cx, cy, r, low ? 8 : 5, i / float(n) + gap, (i + 1) / float(n) - gap, low ? AMBER : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F, low ? FIRE : live ? mix(0x1F6F86, 0x3FD6C4, lv) : 0x22384F);
   }
   g.ring(cx, cy, 76, 13, 0, 1, 0x101F30, 0x101F30);
   g.ring(cx, cy, 82.5f, 1, 0, 1, EDGE, EDGE, .22f);
@@ -295,7 +296,6 @@ inline void pageHome(Gfx &g, const SvcData &d) {
     int per = int(4200 - std::min(3000.f, amp * 60)); float p = float(d.t % per) / per; if (d.current < 0) p = 1 - p;
     for (int k = 0; k < 3; k++) { float a0 = p + k / 3.f, l = .10f; g.ring(cx, cy, 63, 2.6f, a0, a0 + l, d.current < 0 ? AMBER : c0, d.current < 0 ? 0x3A2A12 : MINT, .85f); }
   }
-  enter(g, d, 1);
   g.font(F54); std::string s = soc < 0 ? "--" : std::to_string(soc); int w = g.tw(s);
   g.text(s, cx - (soc < 0 ? 0 : 7), cy - 3, INK, CENTER);
   if (soc >= 0) { g.font(F18); g.text("%", int(cx - 7 + w / 2 + 3), cy + 8, SOFT); }
@@ -310,7 +310,6 @@ inline void pageHome(Gfx &g, const SvcData &d) {
   Row rows[3] = {{L(T_TOTAL_V), live ? fmt(d.voltage, 2) : "--", "V", INK, d.hv, .4f}, {d.current > .3f ? tr("กำลังชาร์จ", "Charging") : d.current < -.3f ? tr("กำลังจ่ายไฟ", "Discharging") : L(T_CURRENT), live ? fmt(d.current, 1) : "--", "A", live && d.current < -.3f ? AMBER : live && d.current > .3f ? OKG : INK, d.hi, 3},
                  {L(T_CELL_DIFF), live ? std::to_string(diff) : "--", "mV", diff > 40 ? AMBER : INK, d.hd, 12}};
   for (int i = 0; i < 3; i++) {
-    enter(g, d, 1 + i);
     int x = 222, y = 44 + i * 52;
     card(g, x, y, 246, 48);
     int m = live ? spark(rows[i].h, d.hn, rows[i].span, o) : 0;
@@ -321,7 +320,6 @@ inline void pageHome(Gfx &g, const SvcData &d) {
     if (live) { g.font(F13); g.text(rows[i].u, x + 14 + vw + 5, y + 37, SOFT); }
   }
   // what needs attention (tap opens the right page)
-  enter(g, d, 4);
   int x = 222, y = 202, bw = 246, h = 58;
   auto al = alerts(d);
   if (!d.connected) btn(g, d, {x, y, bw, h}, tr("แตะเพื่อเลือก BMS", "Tap to choose a BMS"), PRIMARY, F18);
@@ -355,7 +353,6 @@ inline void pageHome(Gfx &g, const SvcData &d) {
 }
 
 inline void noData(Gfx &g, const SvcData &d) {
-  enter(g, d, 0);
   g.ring(240, 128, 24, 4, 0, 1, 0x182A3D, 0x182A3D); if (d.connected) g.ring(240, 128, 24, 4, loop(d, 1300), loop(d, 1300) + .35f, SKY, MINT);
   else icon(g, PG_LOAD, 240, 128, SOFT);
   g.font(F15); g.text(d.connected ? L(T_WAITING) : tr("ยังไม่ได้ต่อ BMS", "No BMS connected"), 240, 176, INK, CENTER);
@@ -368,7 +365,6 @@ inline void pageCells(Gfx &g, const SvcData &d) {
   if (!d.live || !d.cellCount) { noData(g, d); return; }
   float mn, mx, avg; int imn, imx; cellStats(d, mn, mx, imn, imx, avg);
   int diff = mx > 0 ? int((mx - mn) * 1000 + .5f) : 0;
-  enter(g, d, 0);
   card(g, 12, 42, 456, 40);
   struct S { std::string k, v; Col c; } top[4] = {{std::string(L(T_MIN)) + " #" + std::to_string(imn + 1), fmt(mn, 3) + " V", diff > 40 ? AMBER : INK}, {std::string(L(T_MAX)) + " #" + std::to_string(imx + 1), fmt(mx, 3) + " V", INK}, {L(T_AVG_LINE), fmt(avg, 3) + " V", INK}, {L(T_CELL_DIFF), std::to_string(diff) + " mV", diff > 40 ? AMBER : INK}};
   for (int i = 0; i < 4; i++) {
@@ -381,14 +377,14 @@ inline void pageCells(Gfx &g, const SvcData &d) {
   bool vals = pitch >= 37;
   for (int i = 0; i < n; i++) {
     int r = i / per, k = i % per;
-    float e = out3(since(d.t, d.pageAt, 60 + k * 28 + r * 60, 620)), x = 12 + pitch * (k + .5f) - w / 2, y = 91 + r * 87;
+    float x = 12 + pitch * (k + .5f) - w / 2, y = 91 + r * 87;
     bool low = i == imn && diff > 40;
     float lv = mx - mn > .0005f ? .20f + .66f * (d.cells[i] - mn) / std::max(.012f, mx - mn) : .7f;
     if (mx - mn < .012f) lv += .14f;
     if (d.cells[i] <= 0) lv = 0;
     g.group(low && !d.calm ? -1.5f * beat(d, 1400) : 0);
     if (low) g.aura(x, y, w, h, 9, 11, FIRE, .20f + .35f * beat(d, 1400));
-    g.tube(x, y, w, h, 9, std::min(.92f, lv) * e, loop(d, 2600) + i * .13f, low ? 0xFFC24A : i == imx ? 0x8DF7FF : 0x3FD8F0, low ? 0xE2470C : i == imx ? 0x1C8DF2 : 0x1558D6);
+    g.tube(x, y, w, h, 9, std::min(.92f, lv), (d.lite ? .25f : loop(d, 2600)) + i * .13f, low ? 0xFFC24A : i == imx ? 0x8DF7FF : 0x3FD8F0, low ? 0xE2470C : i == imx ? 0x1C8DF2 : 0x1558D6);
     g.group();
     g.font(F13); g.text(std::to_string(i + 1), int(x + w / 2), int(y + h - 11), 0xFFFFFF, CENTER);
     if (vals) g.text(fmt(d.cells[i], 3), int(x + w / 2), int(y + h + 10), low ? AMBER : i == imx ? 0x9CF3FF : 0xC3D3E2, CENTER);
@@ -397,12 +393,10 @@ inline void pageCells(Gfx &g, const SvcData &d) {
 
 // ---- CODES ----
 inline void pageCodes(Gfx &g, const SvcData &d) {
-  enter(g, d, 0);
   g.font(F18); g.text(L(T_RECOVER_TITLE), 240, 54, INK, CENTER);
   g.font(F13); g.text(d.connected ? d.model + " · " + L(T_CONNECTED) : std::string(L(T_NOT_CONNECTED)), 240, 75, SOFT, CENTER);
   bool have = !d.codeBt.empty() || !d.codeSet.empty();
   for (int i = 0; i < 2; i++) {
-    enter(g, d, 1 + i);
     int y = 90 + i * 74;
     card(g, 12, y, 456, 67, 14);
     g.disc(46, y + 33, 19, 0x14455A); g.ring(46, y + 33, 19, 1.2f, 0, 1, MINT, MINT, .5f); icon(g, i ? PG_PARAM : PG_CODES, 46, y + 33, 0x7DFFE2);
@@ -410,7 +404,6 @@ inline void pageCodes(Gfx &g, const SvcData &d) {
     g.font(F13); g.text(L(i ? T_PARAM_CODE : T_BT_CODE), 80, y + 17, SOFT);
     g.font(F26); g.text(v.empty() ? "- - - -" : v, 80, y + 43, v.empty() ? FAINT : INK);
   }
-  enter(g, d, 3);
   g.font(F13); g.text(have ? L(T_RECOVER_HINT) : L(T_NO_CODE_YET), 240, 250, have ? SOFT : AMBER, CENTER);
   g.group();
 }
@@ -419,11 +412,10 @@ inline void pageCodes(Gfx &g, const SvcData &d) {
 inline void pageLoad(Gfx &g, const SvcData &d) {
   const LoadTest &t = d.lt;
   if (!d.live && !t.have) { noData(g, d); return; }
-  enter(g, d, 0);
   card(g, 12, 44, 104, 70, 16); card(g, 364, 44, 104, 70, 16);
   float amp = std::fabs(d.current); bool run = d.live && amp > .3f, chg = d.current > 0;
   Col fc = chg ? OKG : AMBER;
-  g.tube(26, 54, 26, 50, 7, unit(d.soc / 100) * .92f, loop(d, 2600), 0x3FD8F0, 0x1558D6); g.box(34, 50, 10, 4, 1, 0x86A9C8, 0x5B7C99);
+  g.tube(26, 54, 26, 50, 7, unit(d.soc / 100) * .92f, d.lite ? .25f : loop(d, 2600), 0x3FD8F0, 0x1558D6); g.box(34, 50, 10, 4, 1, 0x86A9C8, 0x5B7C99);
   g.font(F18); g.text(std::to_string(int(d.soc + .5f)) + "%", 62, 71, INK); g.font(F13); g.text(tr("แบต", "Pack"), 62, 92, SOFT);
   if (run) g.aura(364, 44, 104, 70, 16, 10, fc, .10f + .16f * beat(d, 1500));
   g.font(F26); g.text(d.live ? fmt(d.voltage * amp / 1000, 2) : "--", 416, 70, run ? fc : INK, CENTER); g.font(F13); g.text(chg && run ? tr("kW เข้าแบต", "kW in") : tr("kW ที่โหลด", "kW to load"), 416, 96, SOFT, CENTER);
@@ -435,14 +427,12 @@ inline void pageLoad(Gfx &g, const SvcData &d) {
   }
   g.font(F26); g.text(d.live ? fmt(d.current, 1) + " A" : "--", 240, 57, run ? fc : INK, CENTER);
   g.font(F15); g.text(d.live ? fmt(d.voltage, 2) + " V" : "--", 240, 102, INK, CENTER);
-  enter(g, d, 1);
   card(g, 12, 120, 226, 93);
   float o[SvcData::HN]; int m = spark(d.hv, d.hn, .6f, o);
   if (m) g.area(20, 146, 210, 58, o, m, t.running ? MINT : SKY, 1, .36f, 2.2f);
   g.font(F13);
   if (t.running) { g.disc(25, 134, 4, RED, .4f + .6f * beat(d, 900)); g.text(std::to_string(t.dur / 1000) + tr(" วิ  เปิดโหลดได้เลย", " s  add the load"), 36, 134, INK); }
   else g.text(t.have ? std::string(tr("จบแล้ว ใช้เวลา ", "Done, ")) + std::to_string(t.dur / 1000) + tr(" วิ", " s") : tr("กดเริ่มก่อน แล้วเปิดโหลด", "Press Start, then add load"), 22, 134, t.have ? OKG : SOFT);
-  enter(g, d, 2);
   card(g, 246, 120, 222, 93);
   bool h = t.have || t.running; float dI = std::fabs(t.iAtMin - t.i0), sag = t.v0 - t.vMin;
   struct R { const char *n; std::string a, b; bool hot; } r[5] = {{L(T_TOTAL_V), h ? fmt(t.v0, 2) : "-", h ? fmt(t.vMin, 2) : "-", false},
@@ -452,7 +442,6 @@ inline void pageLoad(Gfx &g, const SvcData &d) {
       {tr("ต้านทาน mOhm", "Resist. mOhm"), "", h && dI >= 3 && sag > 0 ? fmt(sag / dI * 1000, 0) : "-", false}};
   g.text(L(T_BEFORE), 406, 129, SOFT, RIGHT); g.text(tr("แย่สุด", "Worst"), 458, 129, SOFT, RIGHT);
   for (int i = 0; i < 5; i++) { int y = 144 + i * 15; g.text(r[i].n, 257, y, SOFT); g.text(r[i].a, 406, y, SOFT, RIGHT); g.text(r[i].b, 458, y, r[i].hot ? AMBER : INK, RIGHT); }
-  enter(g, d, 3);
   btn(g, d, R_START, t.running ? L(T_STOP) : L(T_START), t.running ? DANGER : PRIMARY, F18, 1);
   btn(g, d, R_CLEAR, tr("ล้างผล", "Clear"), h ? PLAIN : OFF, F15, 1);
   g.group();
@@ -462,7 +451,6 @@ inline void pageLoad(Gfx &g, const SvcData &d) {
 inline void pageParam(Gfx &g, const SvcData &d) {
   if (!d.connected) { noData(g, d); return; }
   static const char *const TH[3] = {"ชาร์จ", "จ่าย", "บาลานซ์"}, *const EN[3] = {"Charge", "Dischg", "Balance"};
-  enter(g, d, 0);
   for (int i = 0; i < 3; i++) {
     Rect r = rSwitch(i); float on = d.sw[i] ? 1 : 0, q = out3(since(d.t, d.swAt[i], 0, 260)); if (d.swAt[i]) on = d.sw[i] ? q : 1 - q;
     card(g, r.x, r.y, r.w, r.h, 11);
@@ -474,7 +462,6 @@ inline void pageParam(Gfx &g, const SvcData &d) {
     g.disc(x + 8.5f + 15 * on, y + 8.5f, 6.4f, 0xFFFFFF);
   }
   if (d.params.empty()) {
-    enter(g, d, 1);
     g.font(F15); g.text(d.family == 4 ? tr("DALY แก้ได้เฉพาะสวิตช์ด้านบน", "DALY: only the switches above") : tr("ยังไม่ได้อ่านค่าจาก BMS", "Settings not read yet"), 240, 140, SOFT, CENTER);
     if (d.family != 4) btn(g, d, R_READ, tr("อ่านค่า", "Read"), PRIMARY, F18);
     g.group(); return;
@@ -485,7 +472,6 @@ inline void pageParam(Gfx &g, const SvcData &d) {
   for (int k = 0; k < PROWS; k++) {
     int i = d.paramPage * PROWS + k;
     if (i >= (int)d.params.size()) break;
-    enter(g, d, 1 + k);
     const Param &p = d.params[i]; Rect r = rRow(k);
     const Issue *is = nullptr;
     for (auto &q : d.issues) if (q.idx == i && (!is || (q.bad && !is->bad))) is = &q;
@@ -507,11 +493,9 @@ inline void pageParam(Gfx &g, const SvcData &d) {
 
 // ---- CONNECT: Bluetooth scan result ----
 inline void pageConnect(Gfx &g, const SvcData &d) {
-  enter(g, d, 0);
   btn(g, d, R_SCAN, d.scanning ? tr("กำลังค้นหา...", "Scanning...") : tr("ค้นหา", "Scan"), d.scanning ? PLAIN : PRIMARY);
   btn(g, d, R_AUTO, tr("หาอัตโนมัติ", "Auto find"), PLAIN); btn(g, d, R_STOP, tr("ตัดการต่อ", "Disconnect"), d.mac.empty() ? OFF : PLAIN);
   if (d.devs.empty()) {
-    enter(g, d, 1);
     const float cx = 240, cy = 158;
     for (int k = 0; k < 3; k++) { float p = d.scanning ? loop(d, 2400) + k / 3.f : k / 3.f + .2f; p -= std::floor(p); g.ring(cx, cy, 16 + 44 * p, 1.8f, 0, 1, MINT, SKY, (1 - p) * (d.scanning ? .9f : .3f)); }
     g.glow(cx, cy, 34, SKY, .5f); g.disc(cx, cy, 15, 0x1D6FD1);
@@ -523,7 +507,6 @@ inline void pageConnect(Gfx &g, const SvcData &d) {
   for (int k = 0; k < DROWS; k++) {
     int i = d.devPage * DROWS + k;
     if (i >= (int)d.devs.size()) break;
-    enter(g, d, 1 + k);
     const Dev &v = d.devs[i]; Rect r = rDev(k); bool cur = v.mac == d.mac;
     card(g, r.x, r.y, r.w, r.h, 11, cur ? 0x1C5560 : CARD0, cur ? 0x103040 : CARD1);
     if (cur) g.rim(r.x, r.y, r.w, r.h, 11, MINT, .9f);
@@ -533,14 +516,13 @@ inline void pageConnect(Gfx &g, const SvcData &d) {
     if (cur && !d.live) { g.ring(r.x + r.w - 20, r.y + 20, 8, 2.4f, loop(d, 1000), loop(d, 1000) + .6f, 0x1B3147, MINT); g.text(tr("กำลังต่อ", "Connecting"), r.x + r.w - 38, r.y + 21, INK, RIGHT); }
     else g.text(cur ? L(T_CONNECTED) : v.candidate ? tr("แตะเพื่อต่อ", "Tap to connect") : std::to_string(v.rssi) + " dBm", r.x + r.w - 14, r.y + 21, cur ? OKG : v.candidate ? 0x7DFFE2 : SOFT, RIGHT);
   }
-  if (d.devs.size() > DROWS) { enter(g, d, 2); btn(g, d, R_DUP, "<", d.devPage ? PLAIN : OFF, F18); btn(g, d, R_DDOWN, ">", (d.devPage + 1) * DROWS < (int)d.devs.size() ? PLAIN : OFF, F18); }
+  if (d.devs.size() > DROWS) { btn(g, d, R_DUP, "<", d.devPage ? PLAIN : OFF, F18); btn(g, d, R_DDOWN, ">", (d.devPage + 1) * DROWS < (int)d.devs.size() ? PLAIN : OFF, F18); }
   g.group();
 }
 
 inline void pageSetup(Gfx &g, const SvcData &d) {
   const char *const K[S_COUNT] = {L(T_SELECT_BMS), L(T_LANGUAGE), tr("กลับด้านจอ", "Flip screen"), L(T_BRIGHTNESS), L(T_RESTART), tr("ตั้งจอสัมผัส", "Calibrate touch")};
   for (int i = 0; i < (d.canCal ? S_COUNT : S_CAL); i++) {
-    enter(g, d, i);
     Rect r = rSetup(i, d.canCal); int my = r.y + r.h / 2, e = r.x + r.w;
     card(g, r.x, r.y, r.w, r.h, 13);
     if (d.tapAt && r.hit(d.tapX, d.tapY)) { float p = 1 - since(d.t, d.tapAt, 0, 260); if (p > 0) g.box(r.x, r.y, r.w, r.h, 13, MINT, MINT, p * .25f); }
@@ -560,8 +542,7 @@ inline void pageSetup(Gfx &g, const SvcData &d) {
 
 inline void overlay(Gfx &g, const SvcData &d) {
   if (d.dlg.active) {
-    float e = out3(since(d.t, d.dlgAt, 0, 240));
-    g.group(); g.dim(.62f * e); g.group((1 - e) * 26, e);
+    g.group(); g.dim(.62f);
     g.aura(40, 58, 400, 196, 20, 16, SKY, .22f); g.box(40, 58, 400, 196, 20, 0x223A54, 0x0E1A29); g.rim(40, 58, 400, 196, 20, 0xB5DCFF, .75f, 1.2f);
     g.font(F15); g.text(d.dlg.title, 240, 82, SOFT, CENTER);
     size_t k = d.dlg.line.find("  >  ");
@@ -576,9 +557,8 @@ inline void overlay(Gfx &g, const SvcData &d) {
     btn(g, d, R_NO, L(T_CANCEL), PLAIN, F18); btn(g, d, R_YES, L(T_CONFIRM), PRIMARY, F18);
     g.group();
   } else if (!d.toast.empty()) {
-    float e = back(since(d.t, d.toastAt, 0, 320));
     Col c0 = d.toastKind == 1 ? 0x45E896 : d.toastKind == 2 ? 0xF2505A : 0x35536F, c1 = d.toastKind == 1 ? 0x17A864 : d.toastKind == 2 ? 0xAE2238 : 0x1D3247, ink = d.toastKind == 1 ? 0x03240F : 0xFFFFFF;
-    g.group((1 - e) * 30, unit(e));
+    g.group();
     g.aura(20, 222, 440, 38, 14, 10, c0, .28f); g.box(20, 222, 440, 38, 14, c0, c1); g.rim(20, 222, 440, 38, 14, 0xFFFFFF, .5f);
     if (d.toastKind == 0) g.ring(42, 241, 8, 2.4f, loop(d, 1000), loop(d, 1000) + .6f, c1, 0xFFFFFF);
     else if (d.toastKind == 1) { g.line(36, 241, 40, 245, 2.6f, ink); g.line(40, 245, 48, 236, 2.6f, ink); }
@@ -608,15 +588,15 @@ inline void render(Gfx &g, const SvcData &d, int page) {
 }
 
 // ---- power-on: the bolt strikes, the name opens out from it ----
-static const uint32_t SPLASH_MS = 2700;
+static const uint32_t SPLASH_MS = 2300;
 inline void splash(Gfx &g, uint32_t t) {
   auto s = [&](int a, int n) { return unit((float(t) - a) / n); };
-  float out = s(2450, 250), fl = s(330, 60) * (1 - out3(s(390, 620)));
+  float fl = s(330, 60) * (1 - out3(s(390, 620)));
   const int X = 66, Y = 98; const float bx = X + LOGO_L_BX + 39, by = Y + LOGO_L_BY + 44;
   g.group();
-  g.backdrop(0x0B1522, 0x030509, int(bx), int(by), 360, 0x2A6FA0, .10f + .30f * out3(s(330, 700)) + .5f * fl);
-  g.glow(bx, by, 150, GOLD, .16f * s(330, 200) + .5f * fl);
-  for (int k = 0; k < 2; k++) { float p = out3(s(350 + k * 110, 900)); if (p > 0 && p < 1) g.ring(bx, by, 30 + 230 * p, 2.5f - k, 0, 1, GOLD, 0xFFF3C0, (1 - p) * .75f); }
+  g.backdrop(0x0B1522, 0x030509, int(bx), int(by), 360, 0x2A6FA0, .32f); // stands still: only what is near the bolt is repainted
+  g.glow(bx, by, 92, GOLD, .20f * s(330, 200) + .55f * fl);
+  for (int k = 0; k < 2; k++) { float p = out3(s(350 + k * 110, 900)); if (p > 0 && p < 1) g.ring(bx, by, 26 + 74 * p, 2.5f - k, 0, 1, GOLD, 0xFFF3C0, (1 - p) * .75f); }
   if (t >= 370) {
     float cut = 24 + 210 * out3(s(370, 620)), sw = t < 1150 || t > 1900 ? -1000 : X - 60 + (t - 1150) * .62f;
     g.mask(LOGO_L_LET, X, Y + LOGO_L_LY, 0xFFFFFF, 0xA9BED2, 1, sw, bx, cut);
@@ -629,8 +609,7 @@ inline void splash(Gfx &g, uint32_t t) {
   }
   float a = s(850, 400); g.group((1 - out3(a)) * 10, a);
   g.font(F15); static const char *const W = "SERVICE"; for (int i = 0; i < 7; i++) g.text(std::string(1, W[i]), 240 + (i - 3) * 24, 214, 0xC9D8E6, CENTER);
-  g.line(150, 246, 330, 246, 3, 0x1B2C3F); float p = out3(s(900, 1500)); if (p > 0) { g.line(150, 246, 150 + 180 * p, 246, 3, MINT); g.glow(150 + 180 * p, 246, 12, MINT, .7f); }
+  g.line(150, 246, 330, 246, 3, 0x1B2C3F); float p = out3(s(900, 1250)); if (p > 0) { g.line(150, 246, 150 + 180 * p, 246, 3, MINT); g.glow(150 + 180 * p, 246, 12, MINT, .7f); }
   g.group();
-  if (out > 0) g.dim(out);
 }
 } // namespace svc

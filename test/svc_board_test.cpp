@@ -3,7 +3,7 @@
 #include "../src/service/svc.cpp"
 #include <cassert>
 SerialT Serial; EspT ESP;
-static uint32_t clk = 0; static int polls = 0, perPoll = 1;
+static uint32_t clk = 0; static int pushes = 0, perPoll = 1; static long sent = 0;
 unsigned long millis() { return clk; }
 void delay(unsigned long n) { clk += n; }
 uint32_t esp_random() { return 4; }
@@ -17,7 +17,7 @@ void bmsScan() { scans++; } bool bmsConnect(const String &m, uint8_t, const Stri
 void bmsAuto() {} void bmsDisconnect() { linked = false; } void bmsRead() {} int otaProgress() { return -1; }
 void takeDisplaySnapshot(DisplaySnap &o) {
   if (applyAt && clk > applyAt) { jkS.v[wi] = wv; applyAt = 0; }
-  o = DisplaySnap(); o.linked = o.live = linked; o.mac = mac; o.model = "JK-BD6A24S20P"; o.firmware = "S1.2"; o.family = linked ? 1 : 0; o.jk = jkS; o.jkFresh = linked;
+  o = DisplaySnap(); o.linked = o.live = linked; o.mac = mac; o.model = "JK-BD6A24S20P"; o.firmware = "S1.4"; o.family = linked ? 1 : 0; o.jk = jkS; o.jkFresh = linked;
   if (scans) o.devices = "[{\"name\":\"JK-BD6A24S20P\",\"mac\":\"C8:47:80:11:22:33\",\"rssi\":-50,\"type\":0,\"candidate\":true}]";
   o.sample.count = 20; for (int i = 0; i < 20; i++) { o.sample.cells[i] = 3.87f + i % 3 * .002f; o.sample.voltage += o.sample.cells[i]; }
   o.sample.current = amps; o.sample.soc = 68; o.sample.full = 40; o.sample.capacity = 27.2; o.sample.mos = 31; o.sample.charge = o.sample.discharge = true;
@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
   perPoll = argc > 1 ? atoi(argv[1]) : 1; // ms a frame costs on this imaginary board
   float ok[15] = {4.20, 4.10, 3.00, 3.20, 2.80, 3.90, .010, 2.0, 20, 60, 60, 65, 0, 80, 40};
   for (int i = 0; i < 15; i++) jkS.v[i] = ok[i]; jkS.sw[0] = jkS.sw[1] = jkS.sw[2] = true; jkS.valid = true;
-  displayStart(); CHECK(tft.rot == 1); tft.onTouch = [] { clk += perPoll / 6; };
+  displayStart(); CHECK(tft.rot == 1); tft.onFrame = [] { clk += perPoll; }; tft.onPush = [](int px) { sent += px; pushes++; if (perPoll > 1 && pushes % 4 == 0) clk++; };
   struct Ev { uint32_t at; int x, y; uint32_t len; std::function<void()> chk; }; std::vector<Ev> ev; size_t k = 0; bool downNow = false; uint32_t upAt = 0;
   auto tap = [&](uint32_t at, svc::Rect r, std::function<void()> c, uint32_t len = 90) { len = std::max<uint32_t>(len, 90); ev.push_back({at, r.x + r.w / 2, r.y + r.h / 2, len, c}); };
   auto tab = [&](uint32_t at, int i, std::function<void()> c) { ev.push_back({at, 8 + i * 77 + 38, 295, 90, c}); };
@@ -57,5 +57,5 @@ int main(int argc, char **argv) {
   CHECK(k == ev.size() && checked && scans == 1);
   int slow = 0; for (bool b : pace.slow) slow += b;
   printf("svc_board_test (%d ms a frame): %d checks OK, calm pages %d, last speed %.0f ms\n", perPoll, n, slow, pace.shown);
-  if (perPoll < 60) CHECK(!slow); if (perPoll > 200) CHECK(slow >= 3);
+  if (perPoll < 50) CHECK(!slow); if (perPoll > 200) CHECK(slow >= 3);
 }

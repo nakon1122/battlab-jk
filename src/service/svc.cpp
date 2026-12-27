@@ -4,7 +4,7 @@
 // same symbols main.cpp calls (displayStart / gfxHold / gfxRelease /
 // displayCfgGet / displayCfgSet) and draws the screens from svc_ui.h using the
 // live BMS snapshot (takeDisplaySnapshot) and the shared BMS actions.
-// Only the 80x40 tiles whose content changed are painted and sent.
+// Only the 40x20 tiles whose content changed are painted and sent.
 #include "display.h"
 
 #ifndef BATTLAB_SERVICE
@@ -175,54 +175,84 @@ static bool pollTouch() { // true = a new tap is waiting
 // ---- frames ----
 static svc::Gfx gfx;
 static uint32_t shownHash[svc::Gfx::NY][svc::Gfx::NX];
-static const int LINES = 8;
+// Rows are painted into a 24-bit strip, turned into panel colours in one of two buffers and sent
+// by the SPI hardware on its own (DMA) while the next rows are being painted.
+static const int SH = svc::Gfx::TH;
 #ifdef BATTLAB_ES3C40
-static uint8_t *stripBuf(int &sh) { // plenty of RAM: keep one 40-row strip
+static const int LINES = SH;
+static uint8_t *stripBuf(int &sh) { // plenty of RAM: keep it
   static uint8_t *b = nullptr;
-  if (!b) b = (uint8_t *)heap_caps_malloc(480 * 40 * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (!b) b = (uint8_t *)heap_caps_malloc(480 * 40 * 3, MALLOC_CAP_SPIRAM);
-  sh = 40;
+  if (!b) b = (uint8_t *)heap_caps_malloc(480 * SH * 3, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!b) b = (uint8_t *)heap_caps_malloc(480 * SH * 3, MALLOC_CAP_SPIRAM);
+  sh = SH;
   return b;
 }
 static void stripDone(uint8_t *) {}
+static uint16_t *secondBuf() { static uint16_t *o = nullptr; if (!o) o = (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); return o; }
+static void secondDone(uint16_t *) {}
+static const size_t LIST = 16384;
+static void *listBuf() { static void *l = nullptr; if (!l) l = heap_caps_malloc(LIST, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); return l; }
+static void listDone(void *) {}
 #else
+static const int LINES = SH / 2;
 static uint8_t *stripBuf(int &sh) { // little RAM: borrow it for this frame only
-  for (int h : {20, 10}) if (uint8_t *b = (uint8_t *)malloc(480 * h * 3)) { sh = h; return b; }
+  for (int h : {SH, SH / 2}) if (uint8_t *b = (uint8_t *)malloc(480 * h * 3)) { sh = h; return b; }
   return nullptr;
 }
 static void stripDone(uint8_t *b) { free(b); }
+static uint16_t *secondBuf() { return (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+static void secondDone(uint16_t *o) { free(o); }
+static const size_t LIST = 12288;
+static void *listBuf() { return malloc(LIST); }
+static void listDone(void *l) { free(l); }
 #endif
-// Paints what changed. draw() is called once to measure and once per strip.
+// Paints what changed. draw() is called once to measure and once per strip, the rows under the finger first.
 // Returns false when it stopped early for a new tap (the rest follows next time).
 template <class F> static bool frame(bool force, bool touch, F draw) {
-  int sh = 0;
+  typedef svc::Gfx G;
+  int sh = 0, use = 0;
   uint8_t *b = stripBuf(sh);
-  static uint16_t *out = nullptr;
-  if (!out) out = (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  if (!b || !out) { if (b) stripDone(b); return true; } // no memory this moment: keep the old picture
+  static uint16_t *first = nullptr;
+  if (!first) first = (uint16_t *)heap_caps_malloc(480 * LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  if (!b || !first) { if (b) stripDone(b); return true; } // no memory this moment: keep the old picture
+  uint16_t *out[2] = {first, secondBuf()};
+  void *list = listBuf();
+  gfx.room(list, LIST);
   gfx.measure();
   draw(gfx);
-  uint32_t h[svc::Gfx::NY][svc::Gfx::NX];
+  uint32_t h[G::NY][G::NX];
   memcpy(h, gfx.hash, sizeof h);
   bool done = true;
-  for (int j = 0; j < svc::Gfx::NY && done; j++) {
-    int l = -1, r = -1;
-    for (int i = 0; i < svc::Gfx::NX; i++) if (force || h[j][i] != shownHash[j][i]) { if (l < 0) l = i; r = i; }
-    if (l < 0) continue;
-    int x0 = l * svc::Gfx::TW, x1 = (r + 1) * svc::Gfx::TW;
-    for (int y = j * svc::Gfx::TH; y < (j + 1) * svc::Gfx::TH; y += sh) {
-      gfx.paint(b, y, sh, x0, x1);
-      draw(gfx);
-      for (int k = 0; k < sh; k += LINES) {
-        int n = std::min(LINES, sh - k);
-        for (int q = 0; q < n; q++) svc::Gfx::to565(b + ((k + q) * 480 + x0) * 3, out + q * (x1 - x0), x0, y + k + q, x1 - x0);
-        tft.pushImage(x0, y + k, x1 - x0, n, (const lgfx::swap565_t *)out);
+  uint32_t looked = millis();
+  const int top = touch && app.d.tapAt && app.d.t - app.d.tapAt < 400 ? std::min(G::NY - 1, std::max(0, app.d.tapY / G::TH - 1)) : 0;
+  tft.startWrite();
+  for (int q = 0; q < G::NY && done; q++) {
+    int j = (top + q) % G::NY;
+    for (int l = 0; l < G::NX;) {
+      if (!force && h[j][l] == shownHash[j][l]) { l++; continue; }
+      int r = l; // last changed tile of this piece; a gap of three or more starts a new one
+      for (int i = l + 1; i < G::NX && i - r < 4; i++) if (force || h[j][i] != shownHash[j][i]) r = i;
+      const int x0 = l * G::TW, x1 = (r + 1) * G::TW, w = x1 - x0;
+      for (int y = j * G::TH; y < (j + 1) * G::TH; y += sh) {
+        gfx.paint(b, y, sh, x0, x1);
+        if (gfx.listed()) gfx.replay(); else draw(gfx);
+        for (int k = 0; k < sh; k += LINES) {
+          int n = std::min(LINES, sh - k);
+          uint16_t *o = out[use];
+          if (!out[1]) tft.waitDMA(); // only one buffer: it has to be free again
+          for (int i = 0; i < n; i++) G::to565(b + ((k + i) * 480 + x0) * 3, o + i * w, x0, y + k + i, w);
+          tft.pushImageDMA(x0, y + k, w, n, (const lgfx::swap565_t *)o); // waits for the buffer before it
+          if (out[1]) use ^= 1;
+        }
       }
+      memcpy(&shownHash[j][l], &h[j][l], (r - l + 1) * sizeof h[0][0]);
+      l = r + 1;
     }
-    memcpy(shownHash[j], h[j], sizeof h[j]);
-    if (touch && !force && pollTouch()) done = false;
+    if (touch && !force && millis() - looked >= 12) { looked = millis(); if (pollTouch()) done = false; }
   }
-  stripDone(b);
+  tft.waitDMA();
+  tft.endWrite();
+  listDone(list); secondDone(out[1]); stripDone(b);
   return done;
 }
 
@@ -283,7 +313,7 @@ static void calibrateTouch(bool ask) {
 static void task(void *) {
   splash();
 #ifndef BATTLAB_TOUCH_CAPACITIVE
-  app.d.canCal = true;
+  app.d.canCal = app.d.lite = true;
 #endif
   calibrateTouch(false);
   uint32_t lastData = 0;
@@ -312,11 +342,11 @@ static void task(void *) {
     app.d.calm = pace.slow[app.page];
     bool whole = frame(force, true, [&](svc::Gfx &g) { svc::render(g, app.d, app.page); });
     uint32_t cost = millis() - now;
-    if (whole && !force && !app.d.calm) pace.add(app.page, now - app.d.pageAt, cost + 12);
+    if (whole && !force && !app.d.calm) pace.add(app.page, now - app.d.pageAt, std::max<uint32_t>(33, cost + 5));
     force = false;
     xSemaphoreGive(gfxMutex);
     if (wantRestart) { vTaskDelay(pdMS_TO_TICKS(200)); ESP.restart(); }
-    vTaskDelay(pdMS_TO_TICKS(tc.pending ? 1 : cost < 28 ? 40 - cost : 12)); // at most 25 frames a second, always leave time for Bluetooth
+    vTaskDelay(pdMS_TO_TICKS(tc.pending ? 1 : cost < 28 ? 33 - cost : 5)); // at most 30 frames a second, always leave time for the rest
   }
 }
 
@@ -333,6 +363,6 @@ void displayStart() {
   tft.setBrightness(0);
   tft.fillScreen(TFT_BLACK);
   gfxMutex = xSemaphoreCreateMutex();
-  xTaskCreatePinnedToCore(task, "svc", 14336, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(task, "svc", 14336, nullptr, 2, nullptr, 1); // before cloud work, so that an upload does not make it stutter
 }
 #endif

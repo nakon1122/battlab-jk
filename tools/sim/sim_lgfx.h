@@ -3,6 +3,9 @@ class LGFX : public LGFX_Sprite {
 public:
   int tx = -1, ty = -1;
   void (*onTouch)() = nullptr; // tests: time passes while a frame is painted
+  void (*onFrame)() = nullptr, (*onPush)(int) = nullptr;
+  void startWrite() { if (onFrame) onFrame(); LGFX_Sprite::startWrite(); }
+  template <class T> void pushImageDMA(int x, int y, int w, int h, const T *p) { if (onPush) onPush(w * h); LGFX_Sprite::pushImage(x, y, w, h, p); }
   void configure(bool, bool) {}
   void init() { setColorDepth(16); createSprite(480, 320); }
   uint8_t rot = 0;
