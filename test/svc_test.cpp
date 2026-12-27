@@ -27,10 +27,12 @@ struct Fake : Backend {
   const char *write(int i, float v) override { writes++; qi = i; qv = v; return nullptr; }
   const char *setSwitch(int w, bool on) override { sws++; qs = w; qon = on; return nullptr; }
   void save() override { saves++; } void restart() override { restarts++; } void calibrate() override { cals++; }
+  std::vector<uint8_t> snd; void sound(uint8_t id) override { if (id) snd.push_back(id); }
+  std::string took() { static const char *const N[] = {"", "", "no", "ready", "linked", "lost", "saved", "failed", "cell", "param", "off", "fine", "load", "done"}; std::string s; for (uint8_t i : snd) if (i != SND_TICK) s += std::string(s.empty() ? "" : " ") + N[i]; snd.clear(); return s; }
   void bms() { if (!refuse) { if (qi >= 0) jk.v[qi] = qv; if (qs >= 0) jk.sw[qs] = qon; } qi = qs = -1; }
   void push(uint32_t t) {
     SvcData &d = a->d;
-    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.4-es3c40 · 18 fps";
+    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.5-es3c40 · 18 fps";
     for (int i = 0; i < 3; i++) { d.sw[i] = jk.sw[i]; d.swHave[i] = linked; }
     if (linked) loadParams(d.params, 1, jk, fresh, nullptr, 0); else d.params.clear();
     a->update(t);
@@ -171,9 +173,12 @@ int main(int argc, char **argv) {
 
   // --- setup
   tab(a, PG_CODES); f.push(t); shot(a, "18_codes");
-  tab(a, PG_SETUP); f.push(t); shot(a, "19_setup"); int sv = f.saves; at(a, rSetup(S_LANG, false)); CHECK(uiLang == 1 && f.saves == sv + 1); at(a, R_LANG); CHECK(uiLang == 0);
-  d.bright = 5; at(a, rSetup(S_BRIGHT, false)); CHECK(d.bright == 1); d.bright = 4; at(a, rSetup(S_FLIP, false)); CHECK(d.flip && f.saves == sv + 4); shot(a, "19b_setup_flip"); at(a, rSetup(S_FLIP, false)); CHECK(!d.flip); at(a, rSetup(S_RESTART, false)); CHECK(d.dlg.active && !f.restarts); shot(a, "22_restart"); at(a, R_YES); CHECK(f.restarts == 1);
-  at(a, rSetup(S_CAL, true)); CHECK(!f.cals && d.dlg.active); at(a, R_NO); /* no such button here: the wide restart row */ d.canCal = true; f.push(t); shot(a, "20_setup_cyd"); at(a, rSetup(S_CAL, true)); CHECK(f.cals == 1 && !d.dlg.active); at(a, rSetup(S_RESTART, true)); CHECK(d.dlg.active); at(a, R_NO); at(a, rSetup(S_BMS, true)); CHECK(a.page == PG_CONNECT);
+  tab(a, PG_SETUP); d.canSnd = true; f.push(t); shot(a, "19_setup"); // volume 3 -> 5 -> silent -> 1; the switch brings the sound back
+  d.vol = 5; f.took(); at(a, rSetup(S_VOL, false, true)); CHECK(d.vol == 0 && f.snd.size() == 1 && f.snd[0] == SND_TICK); shot(a, "19c_setup_mute"); at(a, rSetup(S_TALK, false, true)); CHECK(d.vol == 3 && d.talk && f.took() == "ready");
+  at(a, rSetup(S_TALK, false, true)); CHECK(!d.talk && d.vol == 3 && f.took() == ""); at(a, rSetup(S_TALK, false, true)); CHECK(d.talk); at(a, rSetup(S_VOL, false, true)); CHECK(d.vol == 4); d.canSnd = false;
+  int sv = f.saves; at(a, rSetup(S_LANG, false, false)); CHECK(uiLang == 1 && f.saves == sv + 1); at(a, R_LANG); CHECK(uiLang == 0);
+  d.bright = 5; at(a, rSetup(S_BRIGHT, false, false)); CHECK(d.bright == 1); d.bright = 4; at(a, rSetup(S_FLIP, false, false)); CHECK(d.flip && f.saves == sv + 4); shot(a, "19b_setup_flip"); at(a, rSetup(S_FLIP, false, false)); CHECK(!d.flip); at(a, rSetup(S_RESTART, false, false)); CHECK(d.dlg.active && !f.restarts); shot(a, "22_restart"); at(a, R_YES); CHECK(f.restarts == 1);
+  at(a, rSetup(S_CAL, true, false)); CHECK(!f.cals && d.dlg.active); at(a, R_NO); /* no such button here: the wide restart row */ d.canCal = true; f.push(t); shot(a, "20_setup_cyd"); at(a, rSetup(S_CAL, true, false)); CHECK(f.cals == 1 && !d.dlg.active); at(a, rSetup(S_RESTART, true, false)); CHECK(d.dlg.active); at(a, R_NO); at(a, rSetup(S_BMS, true, false)); CHECK(a.page == PG_CONNECT);
   // DALY
   tab(a, PG_PARAM); d.family = 4; d.params.clear(); shot(a, "21_param_daly");
   // every note and refusal text can be drawn, in both languages
@@ -203,6 +208,34 @@ int main(int argc, char **argv) {
     for (int j = 0; j < Gfx::NY; j++) for (int i = 0; i < Gfx::NX; i++) if (now[j][i] != old[j][i]) { painted++; G.paint(scr.data() + j * Gfx::TH * 1440, j * Gfx::TH, Gfx::TH, i * Gfx::TW, (i + 1) * Gfx::TW); render(G, d, a.page); }
     memcpy(old, now, sizeof old); G.paint(full.data(), 0, 320); render(G, d, a.page); CHECK(full == scr); }
   printf("home repaints %.1f of 192 tiles a frame\n", painted / double(frames));
+  { // what is said, and when
+    Fake g; App b(g); g.a = &b; g.jk = f.jk; g.jk.v[12] = 0; g.jk.sw[0] = g.jk.sw[1] = true; g.jk.valid = true; uint32_t u = 100000; SvcData &e = b.d;
+    auto fillCells = [&](bool weak) { e.cellCount = 20; e.voltage = 0; for (int i = 0; i < 20; i++) { e.cells[i] = weak ? c[i] : 3.870f + i % 3 * .001f; e.voltage += e.cells[i]; } e.soc = 68; };
+    auto run = [&](int ms) { for (int q = 0; q < ms; q += 500) g.push(u += 500); };
+    fillCells(false); g.linked = false; run(2000); CHECK(g.took() == ""); g.linked = true; run(5000); CHECK(g.took() == "linked"); run(5000); CHECK(g.took() == "fine"); run(120000); CHECK(g.took() == "");
+    fillCells(true); run(1500); CHECK(g.took() == ""); fillCells(false); run(5000); CHECK(g.took() == ""); // a blip is not worth a word
+    fillCells(true); run(9000); CHECK(g.took() == "cell"); fillCells(false); run(20000); fillCells(true); run(9000); CHECK(g.took() == ""); fillCells(false); run(63000); fillCells(true); run(9000); CHECK(g.took() == "cell");
+    g.jk.v[12] = -20; g.jk.sw[1] = false; run(4000); CHECK(g.took() == "off param"); // each kind once
+    g.linked = false; run(1000); CHECK(g.took() == "lost"); g.linked = true; run(9000); CHECK(g.took() == "linked cell off param");
+    b.page = PG_CONNECT; at(b, R_STOP); run(2000); CHECK(g.took() == ""); // switched off by hand: no alarm
+    fillCells(false); g.jk.v[12] = 0; g.jk.sw[1] = true; g.linked = true; run(9000); CHECK(g.took() == "linked fine");
+    b.page = PG_LOAD; at(b, R_START); run(3000); at(b, R_START); CHECK(g.took() == "load done");
+    b.page = PG_PARAM; e.paramPage = 2; at(b, rPlus(0)); at(b, rSet(0)); CHECK(e.dlg.active); at(b, R_YES); g.bms(); run(1500); CHECK(g.took() == "saved");
+    g.refuse = true; at(b, rPlus(0)); at(b, rSet(0)); at(b, R_YES); g.bms(); run(16000); CHECK(g.took() == "failed");
+  }
+  { // the speaker's samples: every sound ends, nothing clips, no jump at the end; written out for listening
+    size_t longest = 0;
+    for (int id = 1; id < SND_COUNT; id++) for (int talk = 0; talk < 2; talk++) {
+      Mixer m; m.talk = talk; m.gain = 256; m.play(id); std::vector<int16_t> w; int16_t x[240]; int peak = 0;
+      while (m.busy()) { m.render(x, 240); w.insert(w.end(), x, x + 240); CHECK(w.size() < 24000 * 6); }
+      for (int16_t v : w) peak = std::max(peak, std::abs(int(v))); int jump = 0; for (size_t i = w.size() - 480; i < w.size(); i++) jump = std::max(jump, std::abs(int(w[i])));
+      CHECK(peak > 4000 && peak < 32700); CHECK(jump < 400); longest = std::max(longest, w.size());
+      char fn[200]; snprintf(fn, sizeof fn, "%s/snd_%02d%s.wav", dir.c_str(), id, talk ? "" : "_beep"); FILE *o = fopen(fn, "wb"); uint32_t by = w.size() * 2, h[11] = {0x46464952, by + 36, 0x45564157, 0x20746d66, 16, 0x00010001, 24000, 48000, 0x00100002, 0x61746164, by}; fwrite(h, 4, 11, o); fwrite(w.data(), 2, w.size(), o); fclose(o);
+    }
+    Mixer m; m.gain = 256; for (int k = 0; k < 3; k++) { m.play(SND_CELL); m.play(SND_OFF); } m.play(SND_TICK); size_t n1 = 0; int16_t x[240]; int hi = 0; while (m.busy()) { m.render(x, 240); n1 += 240; for (int16_t v : x) hi = std::max(hi, std::abs(int(v))); if (n1 % 24000 == 0) m.play(SND_TICK); CHECK(n1 < 24000 * 12); } CHECK(hi <= 32767 && n1 > 24000 * 4); // two phrases, once each
+    m.play(SND_CELL); m.play(SND_LOST); m.render(x, 240); m.stop(); CHECK(!m.busy());
+    printf("sounds: longest %.1f s\n", longest / 24000.);
+  }
   CHECK(wide == 0);
   printf("svc_test: %d checks OK, longest list %u bytes\n", n, unsigned(most)); CHECK(most < 14336);
 }

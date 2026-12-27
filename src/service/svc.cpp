@@ -54,6 +54,11 @@ public:
   }
 };
 #endif
+#if defined(BATTLAB_ES3C40) && !defined(BATTLAB_SIM)
+#include "svc_audio.h"
+#elif defined(BATTLAB_ES3C40) // PC test: only notes what would be heard
+namespace svc { static std::vector<uint8_t> heard; static volatile uint8_t audioVol = 3; static volatile bool audioTalk = true; static bool audioStart() { return true; } static void audioPlay(uint8_t id) { heard.push_back(id); } }
+#endif
 #ifndef BATTLAB_SCREEN_INV_DEFAULT
 #define BATTLAB_SCREEN_INV_DEFAULT false
 #endif
@@ -62,27 +67,30 @@ static LGFX tft;
 static const uint8_t BL_LEVEL[6] = {0, 40, 90, 140, 200, 255};
 
 // ---- persisted settings ----
-static uint8_t cfgBl = 4, cfgRot = 1;        // brightness 1..5, rotation
+static uint8_t cfgBl = 4, cfgRot = 1, cfgVol = 3, cfgTalk = 1; // brightness 1..5, rotation, volume 0..5, Thai phrases
 static volatile bool wantApply = false;
 static void cfgLoad() {
   Preferences p; p.begin("battlab-svc", true);
   cfgBl = p.getUChar("bl", 4); cfgRot = p.getUChar("rot", 1) & 7;
-  uiLang = p.getUChar("lang", 0) & 1;
+  uiLang = p.getUChar("lang", 0) & 1; cfgVol = p.getUChar("vol", 3); cfgTalk = p.getUChar("talk", 1) & 1;
   p.end();
+  if (cfgVol > 5) cfgVol = 3;
   if (cfgBl < 1 || cfgBl > 5) cfgBl = 4;
   if (cfgRot != 1 && cfgRot != 3) cfgRot = 1;
 }
 static void cfgSave() {
   Preferences p; p.begin("battlab-svc", false);
-  p.putUChar("bl", cfgBl); p.putUChar("rot", cfgRot); p.putUChar("lang", uiLang);
+  p.putUChar("bl", cfgBl); p.putUChar("rot", cfgRot); p.putUChar("lang", uiLang); p.putUChar("vol", cfgVol); p.putUChar("talk", cfgTalk);
   p.end();
 }
 
 void displayCfgGet(JsonObject o) {
-  o["bl"] = cfgBl; o["rot"] = cfgRot; o["lang"] = uiLang;
+  o["bl"] = cfgBl; o["rot"] = cfgRot; o["lang"] = uiLang; o["vol"] = cfgVol; o["talk"] = cfgTalk;
 }
 const char *displayCfgSet(JsonObjectConst a) {
   if (a.containsKey("bl")) { int v = a["bl"]; if (v < 1 || v > 5) return "brightness 1-5"; cfgBl = v; }
+  if (a.containsKey("vol")) { int v = a["vol"]; if (v < 0 || v > 5) return "volume 0-5"; cfgVol = v; }
+  if (a.containsKey("talk")) cfgTalk = (int)a["talk"] & 1;
   if (a.containsKey("lang")) uiLang = (int)a["lang"] & 1;
   if (a.containsKey("rot")) { int v = a["rot"]; if (v != 1 && v != 3) return "rot 1 or 3"; cfgRot = v; }
   cfgSave();
@@ -113,11 +121,19 @@ struct DeviceBackend : svc::Backend {
   void save() override;
   void restart() override { wantRestart = true; }
   void calibrate() override { wantCal = true; }
+#ifdef BATTLAB_ES3C40
+  void sound(uint8_t id) override { svc::audioPlay(id); }
+#endif
 };
 static DeviceBackend backend;
 static svc::App app(backend);
 static svc::Pace pace;
-void DeviceBackend::save() { cfgBl = app.d.bright; cfgRot = app.d.flip ? 3 : 1; cfgSave(); wantApply = true; }
+static void applySound() {
+#ifdef BATTLAB_ES3C40
+  svc::audioVol = cfgVol; svc::audioTalk = cfgTalk;
+#endif
+}
+void DeviceBackend::save() { cfgVol = app.d.vol; cfgTalk = app.d.talk; applySound(); cfgBl = app.d.bright; cfgRot = app.d.flip ? 3 : 1; cfgSave(); wantApply = true; }
 
 // ---- map the BMS snapshot to the UI data ----
 static String devsJson;
@@ -135,7 +151,7 @@ static void fill() {
   s.voltage = m.voltage; s.current = m.current; s.soc = m.soc;
   s.capacity = m.capacity; s.full = m.full;
   s.tMos = m.mos; s.t1 = m.temp1; s.t2 = m.temp2;
-  s.rssi = d.rssi; s.bright = cfgBl; s.flip = cfgRot == 3;
+  s.rssi = d.rssi; s.bright = cfgBl; s.flip = cfgRot == 3; s.vol = cfgVol; s.talk = cfgTalk;
   s.codeBt = d.codeBt.c_str(); s.codeSet = d.codeSet.c_str();
   s.family = d.linked ? d.family : 0;
   bool jk = s.family == 1 && d.jkFresh;
@@ -311,7 +327,12 @@ static void calibrateTouch(bool ask) {
 }
 
 static void task(void *) {
+#ifdef BATTLAB_ES3C40
+  applySound();
+  app.d.canSnd = svc::audioStart(); // the codec shares the touch bus, which belongs to this task
+#endif
   splash();
+  backend.sound(svc::SND_READY);
 #ifndef BATTLAB_TOUCH_CAPACITIVE
   app.d.canCal = app.d.lite = true;
 #endif
@@ -329,7 +350,7 @@ static void task(void *) {
 
     xSemaphoreTake(gfxMutex, portMAX_DELAY);
     uint32_t now = millis();
-    if (wantApply) { wantApply = false; applyBacklight(); if (cfgRot != (uint8_t)tft.getRotation()) { tft.setRotation(cfgRot); force = true; } }
+    if (wantApply) { wantApply = false; applySound(); applyBacklight(); if (cfgRot != (uint8_t)tft.getRotation()) { tft.setRotation(cfgRot); force = true; } }
     if (wantCal) { wantCal = false; calibrateTouch(true); force = true; tc.was = true; }
 
     pollTouch();
