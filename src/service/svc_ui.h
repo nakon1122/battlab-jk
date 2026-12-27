@@ -314,8 +314,8 @@ template <class G> void pageCells(G &g, const Theme &c, const SvcData &d) {
   for (int i = 0; i < 4; i++) {
     int x = 12 + i * 118;
     g.setFont(F_S12); g.setTextColor(c.muted, c.bg); g.setTextDatum(lgfx::textdatum_t::top_left);
-    ds(g, L(top[i].k), x, 46);
-    g.setFont(F_B19); g.setTextColor(top[i].col, c.bg); ds(g, top[i].v, x, 62);
+    ds(g, L(top[i].k), x, 38);
+    g.setFont(F_B19); g.setTextColor(top[i].col, c.bg); ds(g, top[i].v, x, 53);
   }
   // bars
   int n = d.cellCount < 1 ? 1 : d.cellCount, x0 = 14, x1 = 466, top0 = 100, bot = 250;
@@ -495,7 +495,8 @@ template <class G> void overlay(G &g, const Theme &c, const SvcData &d) {
     g.fillRoundRect(38, 62, 404, 192, 16, c.card2);
     g.setTextDatum(lgfx::textdatum_t::middle_center);
     g.setFont(F_S15); g.setTextColor(c.muted, c.card2); ds(g, d.dlg.title, 240, 86);
-    g.setFont(F_B27); if (tw(g, d.dlg.line) > 380) g.setFont(F_B19);
+    g.setFont(d.dlg.kind == 0 ? F_B27 : F_B19); // the 27 px font has no Thai
+    if (tw(g, d.dlg.line) > 380) g.setFont(F_B19);
     g.setTextColor(c.text, c.card2); ds(g, d.dlg.line, 240, 122);
     g.setFont(F_S12); g.setTextColor(c.warn, c.card2); ds(g, d.dlg.note, 240, 160);
     chip(g, R_NO.x, R_NO.y, R_NO.w, R_NO.h, L(T_CANCEL), c.card, c.text, F_B19);

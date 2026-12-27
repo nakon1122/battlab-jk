@@ -40,13 +40,28 @@ static void save(const std::string &f) {
   for (int y = 0; y < 320; y++) for (int x = 0; x < 480; x++) { auto c = tft.readPixelRGB(x, y); uint8_t b[3] = {c.r, c.g, c.b}; fwrite(b, 3, 1, o); }
   fclose(o);
 }
+// every character on screen must exist in the font it is drawn with
+struct GlyphG : StripG<LGFX> {
+  const lgfx::VLWfont *f = nullptr;
+  GlyphG() : StripG<LGFX>(tft, 40) {}
+  void setFont(const lgfx::IFont *x) { f = static_cast<const lgfx::VLWfont *>(x); StripG<LGFX>::setFont(x); }
+  void drawString(const char *t, int, int) {
+    for (const uint8_t *p = (const uint8_t *)t; *p;) {
+      uint16_t u = *p < 0x80 ? *p : *p < 0xE0 ? (*p & 31) << 6 | (p[1] & 63) : (*p & 15) << 12 | (p[1] & 63) << 6 | (p[2] & 63), ix;
+      p += *p < 0x80 ? 1 : *p < 0xE0 ? 2 : 3;
+      if (u == ' ') continue;
+      n++; if (!f->getUnicodeIndex(u, &ix)) { printf("FAIL no glyph U+%04X in \"%s\"\n", u, t); exit(1); }
+    }
+  }
+};
 static std::string dir;
 static void shot(App &a, const char *name) {
   int keep = uiLang;
   for (int l = 0; l < 2; l++) {
     // dialogs/toasts hold text made in one language: only draw that one
     if (l != keep && (a.d.dlg.active || !a.d.toast.empty())) continue;
-    uiLang = l; render(tft, TH, a.d, a.page);
+    uiLang = l; { GlyphG q; render(q, TH, a.d, a.page); }
+    render(tft, TH, a.d, a.page);
     save(dir + "/" + name + (l ? "_en" : "_th") + ".ppm");
     // same page through the strips, at every strip height, must be identical
     std::vector<uint16_t> full(480 * 320);
@@ -157,10 +172,16 @@ int main(int argc, char **argv) {
   // --- setup
   tab(a, PG_CODES); f.push(t); shot(a, "18_codes");
   tab(a, PG_SETUP); f.push(t); shot(a, "19_setup"); int sv = f.saves; at(a, rSetup(1)); CHECK(uiLang == 1 && f.saves == sv + 1); at(a, R_LANG); CHECK(uiLang == 0);
-  d.bright = 5; at(a, rSetup(2)); CHECK(d.bright == 1); at(a, rSetup(3)); CHECK(d.dlg.active && !f.restarts); at(a, R_YES); CHECK(f.restarts == 1);
+  d.bright = 5; at(a, rSetup(2)); CHECK(d.bright == 1); at(a, rSetup(3)); CHECK(d.dlg.active && !f.restarts); shot(a, "22_restart"); at(a, R_YES); CHECK(f.restarts == 1);
   at(a, rSetup(4)); CHECK(!f.cals); d.canCal = true; f.push(t); shot(a, "20_setup_cyd"); at(a, rSetup(4)); CHECK(f.cals == 1); at(a, rSetup(0)); CHECK(a.page == PG_CONNECT);
   // DALY
   tab(a, PG_PARAM); d.family = 4; d.params.clear(); shot(a, "21_param_daly");
+  // every note and refusal text can be drawn, in both languages
+  { GlyphG q; q.setFont(F_S12); auto all = checkParams(P({{0, 4.28f}, {2, 2.5f}, {4, 2.3f}, {6, .05f}, {8, 60}, {9, 150}, {10, 65}, {11, 75}, {12, -20}}), 1, 3.3f, 80);
+    for (auto v : {all, checkParams(P({{0, 3.7f}, {2, 3.2f}}), 1, 3.8f, 60), checkParams(P({{0, 3.7f}, {2, 2.4f}}), 1, 3.3f, 60), checkParams(P({{0, 3.9f}}), 1, 3.3f, 60)})
+      for (auto &i : v) for (auto &s : {i.th, i.en}) { ds(q, s, 0, 0); tft.setFont(F_S12); CHECK(tw(tft, s) < 245); }
+    q.setFont(F_S15); for (auto e : {"out of safe range", "OVP must be above OVP recovery", "UVP must be above power off", "balance start above OVP", "BMS not connected", "busy, try again"}) { std::string s = reason(e); CHECK(s != e); ds(q, s, 0, 0); } }
+  uiLang = 1; tab(a, PG_PARAM); d.family = 1; f.push(t); at(a, rSwitch(0)); shot(a, "23_switch"); at(a, R_NO); at(a, rPlus(1)); at(a, rSet(1)); shot(a, "24_confirm"); at(a, R_NO); uiLang = 0;
   // only the changed strips are redrawn
   tab(a, PG_HOME); f.push(t); uint32_t h0 = hashOf(a, 0), h1 = hashOf(a, 1), h2 = hashOf(a, 2); d.current = -5; CHECK(hashOf(a, 0) == h0); CHECK(hashOf(a, 2) != h2); (void)h1;
   printf("svc_test: %d checks OK\n", n);
