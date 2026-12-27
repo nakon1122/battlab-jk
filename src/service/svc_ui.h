@@ -376,9 +376,9 @@ template <class G> void pageLoad(G &g, const Theme &c, const SvcData &d) {
   g.setFont(F_B36); g.setTextColor(d.current < 0 ? c.warn : c.good, c.bg); ds(g, d.live ? fmt(d.current, 1) + " A" : "--", 16, 64);
   g.setFont(F_B27); g.setTextColor(c.text, c.bg); ds(g, d.live ? fmt(d.voltage, 2) + " V" : "--", 16, 140);
   g.setFont(F_S12); g.setTextColor(t.running ? c.accent : c.muted, c.bg);
-  std::string st = t.running ? std::string(tr("กำลังจับค่า ", "Recording ")) + std::to_string(t.dur / 1000) + tr(" วิ  เปิดโหลดได้เลย", " s, switch the load on")
+  std::string st = t.running ? std::string(tr("กำลังจับค่า ", "Recording ")) + std::to_string(t.dur / 1000) + tr(" วิ  เปิดโหลดได้เลย", " s, add the load")
                    : t.have ? std::string(tr("จบแล้ว ใช้เวลา ", "Done, ")) + std::to_string(t.dur / 1000) + tr(" วิ", " s")
-                            : tr("กดเริ่มก่อน แล้วค่อยเปิดโหลด", "Press Start, then switch the load on");
+                            : tr("กดเริ่มก่อน แล้วค่อยเปิดโหลด", "Press Start, then add load");
   ds(g, st, 16, 190);
   struct R { const char *n; std::string a, b; bool hot; };
   float dI = std::fabs(t.iAtMin - t.i0), sag = t.v0 - t.vMin;
