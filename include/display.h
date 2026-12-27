@@ -59,6 +59,7 @@ void bmsScan();
 bool bmsConnect(const String &mac, uint8_t type, const String &protocol);
 void bmsAuto();
 void bmsDisconnect();
+void bmsRead(); // ask the BMS to send its settings again
 bool wifiEnabled();
 void wifiSetEnabled(bool on);
 

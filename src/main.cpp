@@ -37,12 +37,22 @@
 #define BATTLAB_FULL 1
 #endif
 #if defined(BATTLAB_ES3C40)
+#ifdef BATTLAB_SERVICE
+#define BATTLAB_FW "S1.1-es3c40"
+#define BATTLAB_BOARD "es3c40-service"
+#else
 #define BATTLAB_FW "2.10.1-es3c40"
 #define BATTLAB_BOARD "es3c40"
+#endif
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
+#ifdef BATTLAB_SERVICE
+#define BATTLAB_FW "S1.1-cyd35"
+#define BATTLAB_BOARD "cyd35-service"
+#else
 #define BATTLAB_FW "2.10.1-cyd35"
 #define BATTLAB_BOARD "cyd35"
+#endif
 #else
 #define BATTLAB_FW "2.10.1-s3"
 #endif
@@ -2243,6 +2253,9 @@ static String runCloudCmd(const String &c, JsonObjectConst a, bool &ok) {
       ok = false;
       return "update URL not allowed";
     }
+#ifdef BATTLAB_SERVICE // never let a customer image replace the service tool
+    if (url.indexOf("SERVICE") < 0) { ok = false; return "this is a service unit: update it over USB"; }
+#endif
     otaUrl = url;
     otaWanted = true;
     return "update starting - board restarts when done";
@@ -3410,6 +3423,10 @@ static void rs485Task(void *) {
 }
 #endif
 
+void bmsRead() {
+  Guard g;
+  readWanted = true;
+}
 void bmsScan() {
   Guard g;
   scanWanted = true;

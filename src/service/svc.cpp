@@ -13,7 +13,9 @@
 #include <LovyanGFX.hpp>
 #include <Preferences.h>
 #include <WiFi.h>
-#include "svc_ui.h"
+#include <algorithm>
+#include "svc_app.h"
+#include "svc_strip.h"
 
 #ifdef BATTLAB_ES3C40
 #include "lgfx_es3c40.h"
@@ -53,8 +55,6 @@ public:
 #endif
 
 static LGFX tft;
-static LGFX_Sprite canvas(&tft);
-static bool haveCanvas = false;
 static svc::Theme TH;
 static const uint8_t BL_LEVEL[6] = {0, 40, 90, 140, 200, 255};
 
@@ -91,26 +91,91 @@ static SemaphoreHandle_t gfxMutex = nullptr;
 bool gfxHold(uint32_t waitMs) { return !gfxMutex || xSemaphoreTake(gfxMutex, pdMS_TO_TICKS(waitMs)) == pdTRUE; }
 void gfxRelease() { if (gfxMutex) xSemaphoreGive(gfxMutex); }
 
+// ---- buttons -> shared BMS code in main.cpp ----
+static DisplaySnap snap; // last snapshot (display task only)
+static volatile bool wantCal = false, wantRestart = false;
+struct DeviceBackend : svc::Backend {
+  void scan() override { bmsScan(); }
+  void autoFind() override { bmsAuto(); }
+  void disconnect() override { bmsDisconnect(); }
+  bool connect(const svc::Dev &d) override { return bmsConnect(String(d.mac.c_str()), d.type, "AUTO"); }
+  void read() override { bmsRead(); }
+  const char *check(int i, float v) override {
+    if (snap.family == 1) return snap.jkFresh ? bmsw::checkJkValue(snap.jk, i, v) : "settings not read yet";
+    return bset::check(snap.family, snap.pv, snap.pvHave, i, v);
+  }
+  const char *write(int i, float v) override { return bmsWriteParam(i, v); }
+  const char *setSwitch(int w, bool on) override { return bmsSetSwitch(w, on); }
+  void save() override;
+  void restart() override { wantRestart = true; }
+  void calibrate() override { wantCal = true; }
+};
+static DeviceBackend backend;
+static svc::App app(backend);
+void DeviceBackend::save() { cfgBl = app.d.bright; cfgSave(); wantApply = true; }
+
 // ---- map the BMS snapshot to the UI data ----
-static void fill(svc::SvcData &s, const DisplaySnap &d) {
+static String devsJson;
+static void fill() {
+  svc::SvcData &s = app.d;
+  takeDisplaySnapshot(snap);
+  const DisplaySnap &d = snap;
   const jk::Sample &m = d.sample;
-  s.connected = d.linked;
-  s.model = d.model.length() ? std::string(d.model.c_str()) : std::string("BMS");
-  s.state = d.live ? "LIVE" : d.scanning ? "SCANNING" : d.linked ? "WAIT" : "NONE";
-  s.cellCount = m.count > 0 && m.count <= 32 ? (int)m.count : 0;
+  s.connected = d.linked; s.live = d.live; s.scanning = d.scanning;
+  s.model = d.model.length() ? d.model.c_str() : d.detected.length() ? d.detected.c_str() : "BMS";
+  s.mac = d.mac.c_str(); s.firmware = d.firmware.c_str();
+  s.cellCount = m.count <= 32 ? (int)m.count : 0;
   for (int i = 0; i < 32; i++) s.cells[i] = m.cells[i];
   s.voltage = m.voltage; s.current = m.current; s.soc = m.soc;
   s.capacity = m.capacity; s.full = m.full;
   s.tMos = m.mos; s.t1 = m.temp1; s.t2 = m.temp2;
-  s.chg = m.charge; s.dsg = m.discharge;
-  s.rssi = d.rssi;
-  s.codeBt = d.codeBt.length() ? std::string(d.codeBt.c_str()) : std::string();
-  s.codeSet = d.codeSet.length() ? std::string(d.codeSet.c_str()) : std::string();
+  s.rssi = d.rssi; s.bright = cfgBl;
+  s.codeBt = d.codeBt.c_str(); s.codeSet = d.codeSet.c_str();
+  s.family = d.linked ? d.family : 0;
+  bool jk = s.family == 1 && d.jkFresh;
+  s.swHave[0] = s.swHave[1] = s.live && s.family; s.swHave[2] = s.live && jk;
+  s.sw[0] = jk ? d.jk.sw[0] : m.charge; s.sw[1] = jk ? d.jk.sw[1] : m.discharge; s.sw[2] = jk && d.jk.sw[2];
+  if (s.live) svc::loadParams(s.params, s.family, d.jk, d.jkFresh, d.pv, d.pvHave);
+  else s.params.clear();
+  if (d.devices != devsJson) {
+    devsJson = d.devices;
+    s.devs.clear();
+    DynamicJsonDocument doc(6144);
+    if (!deserializeJson(doc, d.devices))
+      for (JsonObject o : doc.as<JsonArray>()) {
+        svc::Dev v; v.name = o["name"] | ""; v.mac = o["mac"] | ""; v.rssi = o["rssi"] | 0;
+        v.type = o["type"] | 0; v.candidate = o["candidate"] | false;
+        if (v.mac.size() == 17) s.devs.push_back(v);
+      }
+    std::sort(s.devs.begin(), s.devs.end(), [](const svc::Dev &a, const svc::Dev &b) {
+      return a.candidate != b.candidate ? a.candidate : a.rssi > b.rssi; });
+  }
 }
 
-static void drawFrame(const svc::SvcData &s, int page) {
-  if (haveCanvas) { svc::render(canvas, TH, s, page); canvas.pushSprite(0, 0); }
-  else svc::render(tft, TH, s, page);
+// Draw only the strips that changed; the strip buffer lives just for this frame.
+static uint32_t lastH[svc::StripG<LGFX>::MAXN];
+static void drawFrame(bool force) {
+  static const int HS[3] = {40, 20, 10};
+  for (int sh : HS) {
+    LGFX_Sprite sp(&tft);
+    sp.setColorDepth(16);
+    if (!sp.createSprite(480, sh)) continue; // not enough RAM in one piece: thinner strips
+    static int lastSh = 0;
+    if (sh != lastSh) { force = true; lastSh = sh; }
+    svc::StripG<LGFX> g(tft, sh);
+    svc::render(g, TH, app.d, app.page);
+    uint32_t h[svc::StripG<LGFX>::MAXN];
+    memcpy(h, g.H, sizeof h);
+    for (int i = 0; i * sh < 320; i++) {
+      if (!force && h[i] == lastH[i]) continue;
+      g.target(&sp, i * sh);
+      svc::render(g, TH, app.d, app.page);
+      sp.pushSprite(0, i * sh);
+      lastH[i] = h[i];
+    }
+    return;
+  }
+  if (force) svc::render(tft, TH, app.d, app.page);
 }
 
 static void applyBacklight() { tft.setBrightness(BL_LEVEL[cfgBl]); }
@@ -151,54 +216,68 @@ static void otaScreen(int pct, int &shown) {
   }
 }
 
+static void calibrateTouch(bool ask) {
+#ifdef BATTLAB_TOUCH_CAPACITIVE
+  (void)ask;
+#else
+  uint16_t cal[8];
+  Preferences p;
+  p.begin("battlab-disp", true); // same place as the customer firmware
+  bool have = p.getBytes("cal", cal, sizeof cal) == sizeof cal;
+  p.end();
+  if (have && !ask) { tft.setTouchCalibrate(cal); return; }
+  tft.fillScreen(TH.bg);
+  tft.setTextDatum(lgfx::textdatum_t::middle_center);
+  tft.setFont(svc::F_B19); tft.setTextColor(TH.text, TH.bg);
+  svc::ds(tft, svc::tr("แตะที่ปลายลูกศรทีละมุม", "Touch the tip of each corner arrow"), 240, 150);
+  tft.calibrateTouch(cal, TH.accent, TH.bg, 24);
+  tft.setTouchCalibrate(cal);
+  p.begin("battlab-disp", false); p.putBytes("cal", cal, sizeof cal); p.end();
+#endif
+}
+
 static void task(void *) {
   splash();
-  int page = svc::PG_HOME, drawn = -1;
-  uint32_t lastDraw = 0, lastTouch = 0;
-  bool wasDown = false;
-  int otaShown = -2;
-  svc::SvcData s;
+#ifndef BATTLAB_TOUCH_CAPACITIVE
+  app.d.canCal = true;
+#endif
+  calibrateTouch(false);
+  uint32_t lastDraw = 0, lastTouch = 0, downAt = 0, lastRep = 0;
+  bool wasDown = false, force = true;
+  int otaShown = -2, dx = 0, dy = 0;
+  fill();
+  if (!app.d.mac.size() && !snap.automatic) { app.page = svc::PG_CONNECT; bmsScan(); } // first start: choose a BMS
   for (;;) {
     int ota = otaProgress();
     if (ota >= 0) { otaScreen(ota, otaShown); vTaskDelay(pdMS_TO_TICKS(200)); continue; }
-    if (otaShown != -2) { otaShown = -2; drawn = -1; }
+    if (otaShown != -2) { otaShown = -2; force = true; }
 
     xSemaphoreTake(gfxMutex, portMAX_DELAY);
     uint32_t now = millis();
-    if (wantApply) { wantApply = false; applyBacklight(); if (cfgRot != (uint8_t)tft.getRotation()) tft.setRotation(cfgRot); drawn = -1; }
+    if (wantApply) { wantApply = false; applyBacklight(); if (cfgRot != (uint8_t)tft.getRotation()) { tft.setRotation(cfgRot); force = true; } }
+    if (wantCal) { wantCal = false; calibrateTouch(true); force = true; wasDown = true; }
 
+    bool act = false;
     lgfx::touch_point_t tp;
     bool down = tft.getTouch(&tp) > 0;
     if (down && !wasDown && now - lastTouch > 220) {
-      lastTouch = now;
-      if (tp.y >= 278) {                           // tab bar
-        int t = tp.x / (480 / svc::PG_COUNT);
-        if (t >= svc::PG_COUNT) t = svc::PG_COUNT - 1;
-        if (t >= 0) { page = t; drawn = -1; }
-      } else if (tp.x >= 424 && tp.y <= 36) {      // language button
-        uiLang ^= 1; cfgSave(); drawn = -1;
-      } else if (page == svc::PG_HOME && tp.x > 210 && tp.y > 200 && tp.y < 268) {
-        page = svc::PG_CELLS; drawn = -1;          // tap the home banner -> cells
-      } else if (page == svc::PG_LOAD && tp.y > 200) {
-        if (tp.x < 232) {                          // start / stop load capture
-          float mn = 9, mx = 0; int a, b; float avg; svc::cellStats(s, mn, mx, a, b, avg);
-          if (!s.testRunning) { s.vBefore = s.voltage; s.diffBeforeMv = (mx > 0) ? int((mx - mn) * 1000 + .5f) : 0; }
-          s.testRunning = !s.testRunning; drawn = -1;
-        }
-      }
+      lastTouch = downAt = lastRep = now; dx = tp.x; dy = tp.y;
+      app.tap(dx, dy); act = true;
+    } else if (down && wasDown && downAt && now - lastRep > 130) {
+      lastRep = now;
+      if (abs(tp.x - dx) < 24 && abs(tp.y - dy) < 24) { app.hold(dx, dy, now - downAt); act = now - downAt > 500; }
     }
+    if (!down) downAt = 0;
     wasDown = down;
 
-    if (page != drawn || now - lastDraw > 700) {
-      DisplaySnap d; takeDisplaySnapshot(d);
-      bool run = s.testRunning; float vb = s.vBefore; int db = s.diffBeforeMv;
-      fill(s, d);
-      s.testRunning = run; s.vBefore = vb; s.diffBeforeMv = db;
-      svc::checkWarnings(s);
-      drawFrame(s, page);
-      drawn = page; lastDraw = now;
+    if (act || force || now - lastDraw > 500) {
+      fill();
+      app.update(now);
+      drawFrame(force);
+      force = false; lastDraw = now;
     }
     xSemaphoreGive(gfxMutex);
+    if (wantRestart) { vTaskDelay(pdMS_TO_TICKS(200)); ESP.restart(); }
     vTaskDelay(pdMS_TO_TICKS(30));
   }
 }
@@ -214,14 +293,9 @@ void displayStart() {
   tft.setRotation(cfgRot);
   svc::fontsInit();
   TH = svc::mk(tft);
-  // full-screen back buffer in PSRAM for flicker-free drawing (ES3C40 has PSRAM);
-  // on a board without PSRAM the sprite fails to allocate and we draw direct.
-  canvas.setColorDepth(16);
-  canvas.setPsram(true);
-  haveCanvas = canvas.createSprite(480, 320) != nullptr;
   tft.setBrightness(0);
   tft.fillScreen(TFT_BLACK);
   gfxMutex = xSemaphoreCreateMutex();
-  xTaskCreatePinnedToCore(task, "svc", 10240, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(task, "svc", 12288, nullptr, 1, nullptr, 1);
 }
 #endif
