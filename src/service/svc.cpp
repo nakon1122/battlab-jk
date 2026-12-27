@@ -70,6 +70,7 @@ static void cfgLoad() {
   uiLang = p.getUChar("lang", 0) & 1;
   p.end();
   if (cfgBl < 1 || cfgBl > 5) cfgBl = 4;
+  if (cfgRot != 1 && cfgRot != 3) cfgRot = 1;
 }
 static void cfgSave() {
   Preferences p; p.begin("battlab-svc", false);
@@ -116,7 +117,7 @@ struct DeviceBackend : svc::Backend {
 static DeviceBackend backend;
 static svc::App app(backend);
 static svc::Pace pace;
-void DeviceBackend::save() { cfgBl = app.d.bright; cfgSave(); wantApply = true; }
+void DeviceBackend::save() { cfgBl = app.d.bright; cfgRot = app.d.flip ? 3 : 1; cfgSave(); wantApply = true; }
 
 // ---- map the BMS snapshot to the UI data ----
 static String devsJson;
@@ -134,7 +135,7 @@ static void fill() {
   s.voltage = m.voltage; s.current = m.current; s.soc = m.soc;
   s.capacity = m.capacity; s.full = m.full;
   s.tMos = m.mos; s.t1 = m.temp1; s.t2 = m.temp2;
-  s.rssi = d.rssi; s.bright = cfgBl;
+  s.rssi = d.rssi; s.bright = cfgBl; s.flip = cfgRot == 3;
   s.codeBt = d.codeBt.c_str(); s.codeSet = d.codeSet.c_str();
   s.family = d.linked ? d.family : 0;
   bool jk = s.family == 1 && d.jkFresh;

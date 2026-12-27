@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
   perPoll = argc > 1 ? atoi(argv[1]) : 1; // ms a frame costs on this imaginary board
   float ok[15] = {4.20, 4.10, 3.00, 3.20, 2.80, 3.90, .010, 2.0, 20, 60, 60, 65, 0, 80, 40};
   for (int i = 0; i < 15; i++) jkS.v[i] = ok[i]; jkS.sw[0] = jkS.sw[1] = jkS.sw[2] = true; jkS.valid = true;
-  displayStart(); tft.onTouch = [] { clk += perPoll / 6; };
+  displayStart(); CHECK(tft.rot == 1); tft.onTouch = [] { clk += perPoll / 6; };
   struct Ev { uint32_t at; int x, y; uint32_t len; std::function<void()> chk; }; std::vector<Ev> ev; size_t k = 0; bool downNow = false; uint32_t upAt = 0;
   auto tap = [&](uint32_t at, svc::Rect r, std::function<void()> c, uint32_t len = 90) { len = std::max<uint32_t>(len, 90); ev.push_back({at, r.x + r.w / 2, r.y + r.h / 2, len, c}); };
   auto tab = [&](uint32_t at, int i, std::function<void()> c) { ev.push_back({at, 8 + i * 77 + 38, 295, 90, c}); };

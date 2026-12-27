@@ -30,7 +30,7 @@ struct Fake : Backend {
   void bms() { if (!refuse) { if (qi >= 0) jk.v[qi] = qv; if (qs >= 0) jk.sw[qs] = qon; } qi = qs = -1; }
   void push(uint32_t t) {
     SvcData &d = a->d;
-    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.2 · 18 fps";
+    d.connected = d.live = linked; d.family = linked ? 1 : 0; d.mac = "C8:47:80:11:22:33"; d.model = "JK-BD6A24S20P"; d.firmware = "S1.3-es3c40 · 18 fps";
     for (int i = 0; i < 3; i++) { d.sw[i] = jk.sw[i]; d.swHave[i] = linked; }
     if (linked) loadParams(d.params, 1, jk, fresh, nullptr, 0); else d.params.clear();
     a->update(t);
@@ -168,9 +168,9 @@ int main(int argc, char **argv) {
 
   // --- setup
   tab(a, PG_CODES); f.push(t); shot(a, "18_codes");
-  tab(a, PG_SETUP); f.push(t); shot(a, "19_setup"); int sv = f.saves; at(a, rSetup(1)); CHECK(uiLang == 1 && f.saves == sv + 1); at(a, R_LANG); CHECK(uiLang == 0);
-  d.bright = 5; at(a, rSetup(2)); CHECK(d.bright == 1); at(a, rSetup(3)); CHECK(d.dlg.active && !f.restarts); shot(a, "22_restart"); at(a, R_YES); CHECK(f.restarts == 1);
-  at(a, rSetup(4)); CHECK(!f.cals); d.canCal = true; f.push(t); shot(a, "20_setup_cyd"); at(a, rSetup(4)); CHECK(f.cals == 1); at(a, rSetup(0)); CHECK(a.page == PG_CONNECT);
+  tab(a, PG_SETUP); f.push(t); shot(a, "19_setup"); int sv = f.saves; at(a, rSetup(S_LANG, false)); CHECK(uiLang == 1 && f.saves == sv + 1); at(a, R_LANG); CHECK(uiLang == 0);
+  d.bright = 5; at(a, rSetup(S_BRIGHT, false)); CHECK(d.bright == 1); d.bright = 4; at(a, rSetup(S_FLIP, false)); CHECK(d.flip && f.saves == sv + 4); shot(a, "19b_setup_flip"); at(a, rSetup(S_FLIP, false)); CHECK(!d.flip); at(a, rSetup(S_RESTART, false)); CHECK(d.dlg.active && !f.restarts); shot(a, "22_restart"); at(a, R_YES); CHECK(f.restarts == 1);
+  at(a, rSetup(S_CAL, true)); CHECK(!f.cals && d.dlg.active); at(a, R_NO); /* no such button here: the wide restart row */ d.canCal = true; f.push(t); shot(a, "20_setup_cyd"); at(a, rSetup(S_CAL, true)); CHECK(f.cals == 1 && !d.dlg.active); at(a, rSetup(S_RESTART, true)); CHECK(d.dlg.active); at(a, R_NO); at(a, rSetup(S_BMS, true)); CHECK(a.page == PG_CONNECT);
   // DALY
   tab(a, PG_PARAM); d.family = 4; d.params.clear(); shot(a, "21_param_daly");
   // every note and refusal text can be drawn, in both languages

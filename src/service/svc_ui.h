@@ -95,7 +95,7 @@ struct SvcData {
   // screen state (owned by svc_app.h)
   float pend[bset::MAX_N] = {0}; bool pset[bset::MAX_N] = {false};
   int paramPage = 0, devPage = 0, bright = 4;
-  bool canCal = false;
+  bool canCal = false, flip = false; // flip: picture turned 180 degrees
   LoadTest lt;
   Dialog dlg;
   std::string toast; int toastKind = 0; // 0 info, 1 good, 2 bad
@@ -147,7 +147,12 @@ inline Rect rPlus(int i) { return {344, 81 + i * 46, 46, 43}; }
 inline Rect rSet(int i) { return {394, 81 + i * 46, 74, 43}; }
 inline Rect rDev(int i) { return {12, 92 + i * 43, 400, 40}; }
 static const Rect R_DUP = {418, 92, 50, 83}, R_DDOWN = {418, 178, 50, 83};
-inline Rect rSetup(int i) { return {12, 44 + i * 44, 456, 40}; }
+enum { S_BMS, S_LANG, S_FLIP, S_BRIGHT, S_RESTART, S_CAL, S_COUNT };
+inline Rect rSetup(int i, bool cal) { // cal: this board can calibrate its touch panel
+  static const uint8_t ROW[S_COUNT] = {0, 1, 1, 2, 3, 3};
+  bool right = i == S_FLIP || i == S_CAL, half = i == S_LANG || right || (i == S_RESTART && cal);
+  return {right ? 243 : 12, 44 + ROW[i] * 55, half ? 225 : 456, 51};
+}
 static const int PROWS = 4, DROWS = 4;
 
 struct Alert { std::string text; int page, idx; bool bad; };
@@ -533,16 +538,22 @@ inline void pageConnect(Gfx &g, const SvcData &d) {
 }
 
 inline void pageSetup(Gfx &g, const SvcData &d) {
-  struct Row { const char *k; std::string v; } rows[5] = {{L(T_SELECT_BMS), d.connected ? d.model : L(T_NOT_CONNECTED)}, {L(T_LANGUAGE), uiLang ? "English" : "ไทย"},
-                 {L(T_BRIGHTNESS), ""}, {L(T_RESTART), d.firmware}, {tr("ตั้งความแม่นจอสัมผัส", "Calibrate touch"), ""}};
-  for (int i = 0; i < (d.canCal ? 5 : 4); i++) {
+  const char *const K[S_COUNT] = {L(T_SELECT_BMS), L(T_LANGUAGE), tr("กลับด้านจอ", "Flip screen"), L(T_BRIGHTNESS), L(T_RESTART), tr("ตั้งจอสัมผัส", "Calibrate touch")};
+  for (int i = 0; i < (d.canCal ? S_COUNT : S_CAL); i++) {
     enter(g, d, i);
-    Rect r = rSetup(i); card(g, r.x, r.y, r.w, r.h, 12);
-    if (d.tapAt && r.hit(d.tapX, d.tapY)) { float p = 1 - since(d.t, d.tapAt, 0, 260); if (p > 0) g.box(r.x, r.y, r.w, r.h, 12, MINT, MINT, p * .25f); }
-    g.font(F15); g.text(rows[i].k, r.x + 16, r.y + 21, INK);
-    if (i == 2) for (int b = 0; b < 5; b++) { bool on = b < d.bright; float x = r.x + r.w - 140 + b * 21; g.box(x, r.y + 14, 17, 12, 4, on ? 0x4DF5D2 : 0x22374D, on ? 0x17B9A6 : 0x192A3C); }
-    else g.text(rows[i].v, r.x + r.w - (i == 3 ? 16 : 32), r.y + 21, i == 3 ? SOFT : 0x7DFFE2, RIGHT);
-    if (i != 3) { float x = r.x + r.w - 17, y = r.y + 20; g.line(x - 2, y - 5, x + 3, y, 2, SOFT); g.line(x + 3, y, x - 2, y + 5, 2, SOFT); }
+    Rect r = rSetup(i, d.canCal); int my = r.y + r.h / 2, e = r.x + r.w;
+    card(g, r.x, r.y, r.w, r.h, 13);
+    if (d.tapAt && r.hit(d.tapX, d.tapY)) { float p = 1 - since(d.t, d.tapAt, 0, 260); if (p > 0) g.box(r.x, r.y, r.w, r.h, 13, MINT, MINT, p * .25f); }
+    bool two = i == S_RESTART && d.canCal; // half width: version goes underneath
+    g.font(F15); g.text(K[i], r.x + 16, two ? my - 9 : my + 1, INK);
+    if (i == S_BMS) g.text(d.connected ? d.model : L(T_NOT_CONNECTED), e - 32, my + 1, 0x7DFFE2, RIGHT);
+    if (i == S_LANG) g.text(uiLang ? "English" : "ไทย", e - 32, my + 1, 0x7DFFE2, RIGHT);
+    if (i == S_RESTART) { g.font(F13); g.text(d.firmware, two ? r.x + 16 : e - 16, two ? my + 12 : my + 1, SOFT, two ? LEFT : RIGHT); }
+    if (i == S_BRIGHT) for (int b = 0; b < 5; b++) { bool on = b < d.bright; g.box(e - 176 + b * 29, my - 8, 24, 16, 5, on ? 0x4DF5D2 : 0x22374D, on ? 0x17B9A6 : 0x192A3C); }
+    if (i == S_FLIP) {
+      float on = d.flip ? 1 : 0, x = e - 60, y = my - 12;
+      g.box(x, y, 44, 24, 12, mix(0x2A3F55, 0x4DF5D2, on), mix(0x1B2C3F, 0x17B9A6, on)); g.rim(x, y, 44, 24, 12, 0xFFFFFF, .4f); g.disc(x + 12 + 20 * on, my, 9, 0xFFFFFF);
+    } else if (i != S_RESTART) { float x = e - 17, y = my; g.line(x - 2, y - 5, x + 3, y, 2, SOFT); g.line(x + 3, y, x - 2, y + 5, 2, SOFT); }
   }
   g.group();
 }

@@ -15,7 +15,7 @@ struct Backend {
   virtual const char *check(int idx, float v) = 0;         // nullptr = allowed
   virtual const char *write(int idx, float v) = 0;         // nullptr = queued
   virtual const char *setSwitch(int which, bool on) = 0;   // nullptr = queued
-  virtual void save() = 0;                                 // language / brightness
+  virtual void save() = 0;                                 // language / brightness / flip
   virtual void restart() = 0;
   virtual void calibrate() = 0;
 };
@@ -229,13 +229,16 @@ private:
     toast(tr("กำลังเขียน แล้วจะอ่านกลับมาตรวจ", "Writing, then reading it back"), 0, 14000);
   }
   void setupTap(int x, int y) {
-    if (rSetup(0).hit(x, y)) { page = PG_CONNECT; if (d.devs.empty() && !d.scanning) be.scan(); }
-    else if (rSetup(1).hit(x, y)) { uiLang ^= 1; be.save(); }
-    else if (rSetup(2).hit(x, y)) { d.bright = d.bright % 5 + 1; be.save(); }
-    else if (rSetup(3).hit(x, y)) {
+    auto on = [&](int i) { return rSetup(i, d.canCal).hit(x, y); };
+    if (on(S_BMS)) { page = PG_CONNECT; if (d.devs.empty() && !d.scanning) be.scan(); }
+    else if (on(S_LANG)) { uiLang ^= 1; be.save(); }
+    else if (on(S_FLIP)) { d.flip = !d.flip; be.save(); }
+    else if (on(S_BRIGHT)) { d.bright = d.bright % 5 + 1; be.save(); }
+    else if (d.canCal && on(S_CAL)) be.calibrate();
+    else if (on(S_RESTART)) {
       Dialog q; q.active = true; q.kind = 2; q.title = L(T_RESTART); q.line = tr("รีสตาร์ทเครื่องนี้", "Restart this unit");
       q.note = tr("ไม่มีผลกับ BMS", "The BMS is not affected"); d.dlg = q;
-    } else if (d.canCal && rSetup(4).hit(x, y)) be.calibrate();
+    }
   }
   void connectTap(int x, int y) {
     if (R_SCAN.hit(x, y)) { if (!d.scanning) be.scan(); }
