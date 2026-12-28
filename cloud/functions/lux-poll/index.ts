@@ -55,6 +55,12 @@ function modelName(rt: any, item: any) {
   return item?.deviceTypeText4APP || item?.deviceTypeText || m || "LuxPower";
 }
 
+// battery modules in parallel and total Ah, as the BMS reports them to the inverter (0 / missing = not reported)
+function bankOf(j: any) {
+  const bpar = n(j?.batParallelNum), bcap = n(j?.batCapacity);
+  return { ...(bpar ? { bpar } : {}), ...(bcap ? { bcap } : {}) } as { bpar?: number; bcap?: number };
+}
+
 function mapData(rt: any, en: any, item: any) {
   const vBat = n(rt.vBat); const v = vBat != null ? vBat / 10 : null;
   const pchg = n(rt.pCharge) ?? 0, pdis = n(rt.pDisCharge) ?? 0;
@@ -72,6 +78,7 @@ function mapData(rt: any, en: any, item: any) {
     epv: e10(en, "todayYielding"), ein: e10(en, "todayCharging"), eout: e10(en, "todayDischarging"), eload: e10(en, "todayUsage"), egrid: e10(en, "todayImport"),
     chg: true, dsg: true, devtime: rt.deviceTimeText || null,
     pgroup: item?.parallelGroup || null, pidx: item?.parallelIndex ?? null,
+    ...bankOf(rt),
   };
 }
 
@@ -91,8 +98,32 @@ function combine(parts: { sn: string; d: any }[], pen: any) {
     epv: en("todayYielding", "epv"), ein: en("todayCharging", "ein"), eout: en("todayDischarging", "eout"),
     eload: e10(pen, "todayUsage") ?? parts[0].d.eload, egrid: en("todayImport", "egrid"),
     chg: true, dsg: true, devtime: parts[0].d.devtime,
+    ...(max("bpar") ? { bpar: max("bpar") } : {}), ...(max("bcap") ? { bcap: max("bcap") } : {}),
     members: parts.map((x) => ({ sn: x.sn, ppv: x.d.ppv, pload: x.d.pload, p: x.d.p, soc: x.d.soc, status: x.d.status })),
   };
+}
+
+// while a board reads the dongles we still ask the cloud for the battery count, every 5 minutes
+async function readBank(a: { owner: string; username: string; password: string; server: string | null }) {
+  const lg = await login(a.username, a.password, a.server);
+  if (!lg.s) return;
+  const { base, cookie } = lg.s;
+  const ls = await post(base, "/WManage/api/inverterOverview/list", { page: 1, rows: 30, plantId: -1, searchText: "", statusText: "all" }, cookie);
+  const groups = new Map<string, { bpar: number; bcap: number }>();
+  const pick = (j: any) => Object.fromEntries(Object.entries(j ?? {}).filter(([k, v]) => /bat|capa|parallel|total/i.test(k) && (v === null || typeof v !== "object")).slice(0, 40));
+  for (const it of (ls.json?.rows ?? []).slice(0, 12)) {
+    const sn = String(it.serialNum || "");
+    if (!/^[A-Za-z0-9]{6,20}$/.test(sn)) continue;
+    const rt = await post(base, "/WManage/api/inverter/getInverterRuntime", { serialNum: sn }, cookie);
+    let b = bankOf(rt.json), bi: any = null;
+    if (!b.bpar) { bi = (await post(base, "/WManage/api/battery/getBatteryInfo", { serialNum: sn }, cookie)).json; b = { ...b, ...bankOf(bi) }; }
+    await sb.rpc("lux_set_bank", { p_owner: a.owner, p_sn: sn, p_bpar: b.bpar ?? 0, p_bcap: b.bcap ?? null, p_raw: { at: new Date().toISOString(), rt: pick(rt.json), bi: pick(bi), n: Array.isArray(bi?.batteryArray) ? bi.batteryArray.length : null } });
+    if (it.parallelGroup) {
+      const g = `${it.plantId}:${it.parallelGroup}`, o = groups.get(g) ?? { bpar: 0, bcap: 0 };
+      groups.set(g, { bpar: Math.max(o.bpar, b.bpar ?? 0), bcap: Math.max(o.bcap, b.bcap ?? 0) });
+    }
+  }
+  for (const [g, b] of groups) await sb.rpc("lux_set_bank", { p_owner: a.owner, p_sn: "PAR:" + g, p_bpar: b.bpar, p_bcap: b.bcap || null });
 }
 
 async function pollOne(a: { owner: string; username: string; password: string; server: string | null }, force = false) {
@@ -101,6 +132,8 @@ async function pollOne(a: { owner: string; username: string; password: string; s
     const { data: fresh } = await sb.rpc("lux_dongle_fresh", { p_owner: a.owner });
     if (fresh) {
       await sb.rpc("lux_status", { p_owner: a.owner, p_status: "ok", p_error: null, p_server: null, p_inverters: null });
+      const { data: due } = await sb.rpc("lux_bank_due", { p_owner: a.owner });
+      if (due) { try { await readBank(a); } catch { /* only extra information: try again in 5 minutes */ } }
       return { owner: a.owner, ok: true, dongle: true };
     }
   }
