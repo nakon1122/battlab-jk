@@ -4,6 +4,7 @@
 #include "bms_settings.h"
 #include "jk_rs485.h"
 #include "improv_serial.h"
+#include "bt_match.h"
 #include <algorithm>
 #include "bms_daly.h"
 #include <mbedtls/sha256.h>
@@ -37,14 +38,14 @@
 #define BATTLAB_FULL 1
 #endif
 #if defined(BATTLAB_ES3C40)
-#define BATTLAB_FW "2.10.1-es3c40"
+#define BATTLAB_FW "2.10.2-es3c40"
 #define BATTLAB_BOARD "es3c40"
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #define BATTLAB_FW "2.10.1-cyd35"
 #define BATTLAB_BOARD "cyd35"
 #else
-#define BATTLAB_FW "2.10.1-s3"
+#define BATTLAB_FW "2.10.2-s3"
 #endif
 #ifdef BATTLAB_ES3C40
 #define RS485_RX_DEF 44 // UART header on the ES3C40 (RXD/TXD/5V/GND)
@@ -139,7 +140,40 @@ static const char *const PROF_NAME[5] = {"solar", "ev", "car", "ups", "camp"};
 struct BtLink { char mac[18] = {0}; uint8_t type = 0; char name[20] = {0}; };
 static BtLink btMap[16];
 static volatile bool btMatchWanted = false, btClearWanted = false;
+static int btClearOne = -1;       // clear one pack only (0-15), -1 = all
 static String btmStatus;          // progress of the auto-match, for the website
+static bool btSetWanted = false;  // the owner chose a device for a pack
+static uint8_t btSetPack = 0;
+static String btSetMac;
+// Devices heard in the last search, with what came out of each one (own lock: filled from the Bluetooth task)
+static btm::SeenList btSeen;
+static uint32_t btSeenAt = 0;
+static SemaphoreHandle_t btMx = xSemaphoreCreateMutex();
+struct BtLock { BtLock() { xSemaphoreTake(btMx, portMAX_DELAY); } ~BtLock() { xSemaphoreGive(btMx); } };
+struct BtCollector : public NimBLEAdvertisedDeviceCallbacks {
+  void onResult(NimBLEAdvertisedDevice *dev) override {
+    bool svc = dev->haveServiceUUID() && (dev->isAdvertisingService(NimBLEUUID(uint16_t(0xffe0))) || dev->isAdvertisingService(NimBLEUUID(uint16_t(0xff00))));
+    std::string mac = dev->getAddress().toString(), name = dev->getName();
+    uint8_t t = dev->getAdvType();
+    BtLock l;
+    btSeen.add(mac.c_str(), dev->getAddressType(), name.c_str(), name.size(), dev->getRSSI(), svc, t == 0 || t == 1); // ADV_IND / directed = can be connected
+  }
+};
+static String btListText() { // "mac|name|rssi|status|pack;" for the website, 30 minutes after a search
+  String o;
+  BtLock l;
+  if (!btSeenAt || int32_t(millis() - btSeenAt) > 1800000) return o;
+  int k = 0;
+  o.reserve(900);
+  for (int i = 0; i < btSeen.n && k < 16; i++) {
+    const auto &e = btSeen.d[i];
+    if (e.pri < 1 && e.st == btm::WAITING) continue;
+    if (e.st == btm::NOT_JK && e.pri < 2) continue;
+    o += String(e.mac) + "|" + e.name + "|" + int(e.rssi) + "|" + int(e.st) + "|" + int(e.pack) + ";";
+    k++;
+  }
+  return o;
+}
 struct PackJob { uint8_t a; bool isSwitch; uint8_t idx; float value; bool on; uint32_t id; };
 static PackJob pjQ[4];
 static uint8_t pjN = 0;
@@ -723,14 +757,17 @@ void bleWorker(void *) {
 #ifdef BATTLAB_FULL
   // ---- RS485 bank: Bluetooth is used only to match packs and to change their settings ----
   static uint8_t pjBuf[300], pjBuf2[300];
+  int pjWhy = 0; // why the last pjConnect failed: 1 no link, 2 not a JK (no FFE0 / FFE1)
   auto pjConnect = [&](const char *mac, uint8_t type, NimBLERemoteCharacteristic *&w) -> bool {
     w = nullptr;
+    pjWhy = 1;
     if (client->isConnected()) client->disconnect();
     xQueueReset(queue);
     if (!client->connect(NimBLEAddress(mac, type))) return false;
     NimBLERemoteService *sv = client->getService(NimBLEUUID(uint16_t(0xffe0)));
     NimBLERemoteCharacteristic *c1 = sv ? sv->getCharacteristic(NimBLEUUID(uint16_t(0xffe1))) : nullptr;
-    if (!c1 || !c1->canNotify() || !c1->subscribe(true, notify)) { client->disconnect(); return false; }
+    if (!c1 || !c1->canNotify() || !c1->subscribe(true, notify)) { pjWhy = client->isConnected() ? 2 : 1; client->disconnect(); return false; }
+    pjWhy = 0;
     w = c1;
     return true;
   };
@@ -749,100 +786,161 @@ void bleWorker(void *) {
     w->writeValue(b.data(), b.size(), !w->canWriteNoResponse());
   };
   auto setBtm = [&](const String &st) { Guard g; btmStatus = st; };
-  auto runMatch = [&]() {
-    setBtm("scan");
-    scan->clearResults();
-    NimBLEScanResults res = scan->start(10, false);
-    int scanned = res.getCount();
-    // Collect every nearby device. The Bluetooth NAME is NOT used to pick packs (users rename them),
-    // so a renamed JK is still tried: devices advertising the JK service come first, then the strongest
-    // nearby unknowns. pjConnect confirms each is really JK (needs the 0xffe0 service), so non-JK fall out.
-    struct Raw { std::string mac; uint8_t type; std::string name; int rssi; bool jk; };
-    std::vector<Raw> all;
-    for (int i = 0; i < scanned; i++) {
-      auto dev = res.getDevice(i);
-      String up = dev.getName().c_str();
-      up.toUpperCase();
-      bool jk = up.startsWith("JK") ||
-                (dev.haveServiceUUID() && (dev.isAdvertisingService(NimBLEUUID(uint16_t(0xffe0))) ||
-                                           dev.isAdvertisingService(NimBLEUUID(uint16_t(0xff00)))));
-      all.push_back({dev.getAddress().toString(), dev.getAddressType(), dev.getName().substr(0, 19), dev.getRSSI(), jk});
+  // what RS485 knows about every pack right now
+  static btm::Pack bp[16];
+  auto packsNow = [&]() -> int {
+    int n = 0;
+    Guard g;
+    uint32_t now = millis();
+    for (int k = 0; k < 16; k++) {
+      const auto &q = shared.packs[k];
+      bp[k].ageMs = now - q.stamp;
+      bp[k].have = q.stamp && bp[k].ageMs < 180000;
+      bp[k].s = q.s;
+      memcpy(bp[k].serial, q.serial, 12);
+      n += bp[k].have;
     }
-    std::sort(all.begin(), all.end(), [](const Raw &a, const Raw &b) { return a.jk != b.jk ? a.jk : a.rssi > b.rssi; });
-    struct Cand { std::string mac; uint8_t type; std::string name; };
-    std::vector<Cand> cands;
-    int unknown = 0;
-    for (auto &c : all) {
-      if (cands.size() >= 12) break;
-      if (!c.jk) { if (c.rssi < -88 || unknown >= 6) continue; unknown++; } // only strong, nearby unknowns
-      cands.push_back({c.mac, c.type, c.name});
-    }
-    jk::Sample ps[16];
-    bool have[16];
-    char ser[16][12];
-    {
-      Guard g;
-      uint32_t now = millis();
-      for (int k = 0; k < 16; k++) {
-        have[k] = shared.packs[k].stamp && now - shared.packs[k].stamp < 180000;
-        ps[k] = shared.packs[k].s;
-        memcpy(ser[k], shared.packs[k].serial, 12);
-      }
-    }
-    struct Got { int c; char serial[12]; jk::Sample s; bool hv; };
-    std::vector<Got> got;
-    for (size_t j = 0; j < cands.size(); j++) {
-      setBtm(String("check:") + (j + 1) + "/" + cands.size());
-      NimBLERemoteCharacteristic *w;
-      if (!pjConnect(cands[j].mac.c_str(), cands[j].type, w)) continue;
-      jk::Parser P;
-      Got g{int(j), {0}, jk::Sample(), false};
-      pjSend(w, 0x97);
-      if (pjWait(P, 3, 3000, pjBuf)) serialOf(pjBuf, g.serial);
+    return n;
+  };
+  // connect to one device and ask it who it is: 0 = answered as a JK, otherwise the reason it did not
+  auto askJk = [&](const char *mac, uint8_t type, char *serial, jk::Sample &smp, bool &hv) -> uint8_t {
+    NimBLERemoteCharacteristic *w;
+    serial[0] = 0;
+    hv = false;
+    if (!pjConnect(mac, type, w)) return pjWhy == 1 ? btm::NO_LINK : btm::NOT_JK;
+    jk::Parser P;
+    pjSend(w, 0x97);
+    if (pjWait(P, 3, 3000, pjBuf)) serialOf(pjBuf, serial);
+    for (int k = 0; k < 2 && !hv; k++) {
       pjSend(w, 0x96);
-      if (pjWait(P, 2, 4000, pjBuf)) g.hv = jk::decode(pjBuf, true, g.s) || jk::decode(pjBuf, false, g.s);
-      client->disconnect();
-      if (g.serial[0] || g.hv) got.push_back(g);
-      vTaskDelay(pdMS_TO_TICKS(300));
+      if (pjWait(P, 2, 4000, pjBuf)) hv = jk::decode(pjBuf, true, smp) || jk::decode(pjBuf, false, smp);
     }
-    int asg[16];
-    for (int k = 0; k < 16; k++) asg[k] = -1;
-    std::vector<bool> used(got.size(), false);
-    for (int k = 0; k < 16; k++) // 1) exact serial number
-      if (have[k] && ser[k][0])
-        for (size_t g = 0; g < got.size(); g++)
-          if (!used[g] && !strcmp(ser[k], got[g].serial)) { asg[k] = g; used[g] = true; break; }
-    for (int k = 0; k < 16; k++) { // 2) fingerprint: cell voltages, cycles, SOC
-      if (!have[k] || asg[k] >= 0) continue;
-      float best = 1e9, second = 1e9;
-      int bi = -1;
-      for (size_t g = 0; g < got.size(); g++) {
-        if (used[g] || !got[g].hv) continue;
-        const jk::Sample &a = ps[k], &b = got[g].s;
-        if (a.count != b.count || !a.count) continue;
-        float d = 0;
-        for (unsigned i = 0; i < 32; i++) d += std::fabs(a.cells[i] - b.cells[i]) * 1000;
-        d = d / a.count + std::fabs(float(a.cycles) - float(b.cycles)) * 200 + std::fabs(a.soc - b.soc) * 20;
-        if (d < best) { second = best; best = d; bi = g; } else if (d < second) second = d;
-      }
-      if (bi >= 0 && best < 60 && second - best > 10) { asg[k] = bi; used[bi] = true; }
-    }
-    int n = 0, total = 0;
+    client->disconnect();
+    return serial[0] || hv ? 0 : btm::NO_DATA;
+  };
+  auto mark = [&](const char *mac, uint8_t st, int pack) {
+    BtLock l;
+    if (auto *e = btSeen.find(mac)) { e->st = st; e->pack = int8_t(pack); }
+    btSeenAt = millis() | 1;
+  };
+  auto keepLink = [&](int k, const btm::Seen &d) {
     {
       Guard g;
-      for (int k = 0; k < 16; k++) {
-        if (have[k]) total++;
-        if (asg[k] < 0) continue;
-        const Cand &cd = cands[got[asg[k]].c];
-        btMap[k] = BtLink();
-        strncpy(btMap[k].mac, cd.mac.c_str(), 17);
-        btMap[k].type = cd.type;
-        strncpy(btMap[k].name, cd.name.c_str(), sizeof(btMap[k].name) - 1);
-        n++;
-      }
+      for (int o = 0; o < 16; o++) if (o != k && !strcmp(btMap[o].mac, d.mac)) btMap[o] = BtLink(); // one BMS = one pack
+      btMap[k] = BtLink();
+      strncpy(btMap[k].mac, d.mac, 17);
+      btMap[k].type = d.type;
+      strncpy(btMap[k].name, d.name, sizeof(btMap[k].name) - 1);
     }
     btSave();
-    setBtm(String("done:") + scanned + ":" + got.size() + ":" + n + ":" + total); // scanned : JK-responded : matched : packs
+  };
+  // Listen in short rounds with a callback: the list of the Bluetooth library itself stops after a fixed
+  // number of devices and drops the rest, so packs were missed wherever many phones and earbuds are around.
+  auto listen = [&](int rounds) {
+    static BtCollector collector;
+    scan->setAdvertisedDeviceCallbacks(&collector, false);
+    scan->setMaxResults(0);
+    for (int k = 0; k < rounds && !otaBusy && !bleOtaBusy; k++) scan->start(3, false);
+    scan->setAdvertisedDeviceCallbacks(nullptr, false);
+    scan->clearResults();
+    scan->setMaxResults(24);
+    BtLock l;
+    btSeen.sort();
+    btSeenAt = millis() | 1;
+  };
+  auto linked = [&](const char *mac) -> int {
+    Guard g;
+    for (int k = 0; k < 16; k++) if (!strcmp(btMap[k].mac, mac)) return k;
+    return -1;
+  };
+  auto missing = [&]() -> int { // packs on the bus without Bluetooth
+    int n = 0;
+    packsNow();
+    Guard g;
+    for (int k = 0; k < 16; k++) n += bp[k].have && !btMap[k].mac[0];
+    return n;
+  };
+  auto runMatch = [&]() {
+    uint32_t t0 = millis();
+    { BtLock l; btSeen.clear(); }
+    bool recheck = missing() == 0; // everything is matched already: check it all again
+    float cost[16];
+    char who[16][18];
+    for (int k = 0; k < 16; k++) { cost[k] = btm::NEVER; who[k][0] = 0; }
+    client->setConnectTimeout(5);
+    for (int round = 0; round < 3; round++) {
+      if (round && !(recheck ? 0 : missing())) break;
+      if (otaBusy || bleOtaBusy || millis() - t0 > 200000) break;
+      setBtm("scan");
+      listen(round ? 3 : 4);
+      int n, others = 0;
+      { BtLock l; n = btSeen.n; }
+      for (int i = 0; i < n; i++) {
+        if (otaBusy || bleOtaBusy || btClearWanted || millis() - t0 > 240000) break;
+        if (!recheck && !missing()) break;
+        btm::Seen d;
+        { BtLock l; d = btSeen.d[i]; }
+        if (d.st != btm::WAITING && d.st != btm::NO_LINK && d.st != btm::NO_DATA) continue;
+        int own = linked(d.mac);
+        if (own >= 0 && !recheck) { mark(d.mac, btm::MATCHED, own); continue; }
+        if (d.tries >= (d.pri >= 3 || own >= 0 ? 3 : d.pri >= 1 ? 2 : 1) || d.rssi < -95) continue;
+        if (d.pri < 3 && own < 0 && !d.tries && ++others > 8) continue; // a few unknown neighbours per round, the likely ones first
+        { BtLock l; if (auto *e = btSeen.find(d.mac)) e->tries++; }
+        setBtm(String("check:") + (i + 1) + "/" + n);
+        char serial[12];
+        jk::Sample smp;
+        bool hv;
+        uint8_t why = askJk(d.mac, d.type, serial, smp, hv);
+        if (why) { mark(d.mac, why, -1); vTaskDelay(pdMS_TO_TICKS(300)); continue; }
+        packsNow();
+        auto r = btm::pickPack(bp, 16, serial, hv, smp, d.name);
+        if (r.pack < 0) mark(d.mac, r.unsure ? btm::UNSURE : btm::OTHER_JK, -1);
+        else if (r.cost >= cost[r.pack]) mark(d.mac, btm::OTHER_JK, -1); // another device fits this pack better
+        else {
+          if (who[r.pack][0]) mark(who[r.pack], btm::OTHER_JK, -1);
+          cost[r.pack] = r.cost;
+          strcpy(who[r.pack], d.mac);
+          keepLink(r.pack, d);
+          mark(d.mac, btm::MATCHED, r.pack);
+        }
+        vTaskDelay(pdMS_TO_TICKS(300));
+      }
+    }
+    client->setConnectTimeout(8);
+    int total = packsNow(), n = total - missing(), jks = 0, heard;
+    {
+      BtLock l;
+      heard = btSeen.heard();
+      for (int i = 0; i < btSeen.n; i++) jks += btSeen.d[i].st >= btm::OTHER_JK;
+      btSeenAt = millis() | 1;
+    }
+    setBtm(String("done:") + heard + ":" + jks + ":" + n + ":" + total); // heard : answered as JK : matched : packs
+  };
+  // the owner picked a device for one pack: still checked against RS485 before it is kept
+  auto runSet = [&](uint8_t a, const String &mac) {
+    String t = String(":") + a;
+    setBtm("set:check" + t);
+    btm::Seen d;
+    bool known = false;
+    for (int k = 0; k < 2 && !known; k++) {
+      if (k) listen(2); // not in the list (board restarted): look for it again
+      BtLock l;
+      if (auto *e = btSeen.find(mac.c_str())) { d = *e; known = true; }
+    }
+    if (!known) { setBtm("set:nobt" + t); return; }
+    char serial[12];
+    jk::Sample smp;
+    bool hv;
+    uint8_t why = btm::NO_LINK;
+    for (int k = 0; k < 3 && why && why != btm::NOT_JK; k++) why = askJk(d.mac, d.type, serial, smp, hv);
+    if (why) { mark(d.mac, why, -1); setBtm((why == btm::NOT_JK ? "set:notjk" : "set:nobt") + t); return; }
+    packsNow();
+    if (!bp[a].have) { setBtm("set:nodata" + t); return; }
+    bool same = (serial[0] && !strcmp(serial, bp[a].serial)) || (hv && btm::score(bp[a], smp) < btm::NEVER);
+    if (!same) { mark(d.mac, btm::WRONG_PACK, a); setBtm("set:bad" + t); return; }
+    keepLink(a, d);
+    mark(d.mac, btm::MATCHED, a);
+    setBtm("set:ok" + t);
   };
   auto runJob = [&](const PackJob &j) {
     BtLink L;
@@ -860,7 +958,17 @@ void bleWorker(void *) {
     bmsw::JkSettings before;
     bool hb = pjWait(P, 1, 5000, pjBuf) && bmsw::parseJkSettings(pjBuf, before);
     bool is32 = true;
-    if (pjWait(P, 2, 2500, pjBuf2)) { jk::Sample t; is32 = jk::decode(pjBuf2, true, t) || !jk::decode(pjBuf2, false, t); }
+    if (pjWait(P, 2, 2500, pjBuf2)) {
+      jk::Sample t;
+      bool d32 = jk::decode(pjBuf2, true, t), d24 = !d32 && jk::decode(pjBuf2, false, t);
+      is32 = d32 || !d24;
+      packsNow(); // never write to a BMS that is clearly another pack
+      if ((d32 || d24) && bp[j.a].have && btm::score(bp[j.a], t) >= btm::NEVER) {
+        client->disconnect();
+        pwSet(j.id, j.a, "refused: this Bluetooth is another pack, match it again", 3);
+        return;
+      }
+    }
     std::array<uint8_t, 20> f;
     if (j.isSwitch) f = bmsw::jkWriteFrame(bmsw::JK_SW_REG[j.idx], j.on ? 1 : 0);
     else {
@@ -892,10 +1000,17 @@ void bleWorker(void *) {
   auto packJobs = [&]() {
     if (btClearWanted) {
       btClearWanted = false;
-      { Guard g; for (auto &b : btMap) b = BtLink(); btmStatus = ""; }
+      { Guard g; for (int k = 0; k < 16; k++) if (btClearOne < 0 || btClearOne == k) btMap[k] = BtLink(); if (btClearOne < 0) btmStatus = ""; btClearOne = -1; }
+      { BtLock l; for (int i = 0; i < btSeen.n; i++) if (btSeen.d[i].st == btm::MATCHED) { btSeen.d[i].st = btm::WAITING; btSeen.d[i].pack = -1; } }
       btSave();
     }
     if (btMatchWanted) { btMatchWanted = false; runMatch(); }
+    if (btSetWanted) {
+      uint8_t a;
+      String m;
+      { Guard g; btSetWanted = false; a = btSetPack; m = btSetMac; }
+      runSet(a, m);
+    }
     PackJob j;
     bool have = false;
     {
@@ -2232,7 +2347,24 @@ static String runCloudCmd(const String &c, JsonObjectConst a, bool &ok) {
     return "needs the ESP32-S3 RS485 board";
 #else
     if (!linkRs485) { ok = false; return "RS485 bank only"; }
-    if (c == "bt_match") { btMatchWanted = true; Guard g; btmStatus = "queued"; return "matching packs over Bluetooth (~1 min)"; }
+    int one = a["a"] | -1;
+    if (c == "bt_match") {
+      String mac = a["mac"] | "";
+      if (mac.length()) { // the owner says which device is pack "a"
+        mac.toLowerCase();
+        if (one < 0 || one > 15 || !validMac(mac)) { ok = false; return "pack 0-15 and a Bluetooth address"; }
+        Guard g;
+        btSetPack = one; btSetMac = mac; btSetWanted = true;
+        btmStatus = String("set:check:") + one;
+        return "checking that Bluetooth device";
+      }
+      btMatchWanted = true;
+      Guard g;
+      btmStatus = "queued";
+      return "matching packs over Bluetooth (1-4 min)";
+    }
+    if (one > 15) { ok = false; return "pack 0-15"; }
+    { Guard g; btClearOne = one; }
     btClearWanted = true;
     return "cleared";
 #endif
@@ -2338,7 +2470,7 @@ static void cloudTask(void *) {
     bool sentWscan = false;
     {
 #ifdef BATTLAB_FULL
-      { Guard g; DOC = 10240 + size_t(shared.bankN) * 1700; }
+      { Guard g; DOC = 11264 + size_t(shared.bankN) * 1700; }
       if (luxNow) DOC += 4096;
 #else
       DOC = luxNow ? 9216 : 6144;
@@ -2380,6 +2512,9 @@ static void cloudTask(void *) {
       c["lcnt"] = linkCfg.count;
       c["lbrand"] = linkCfg.brand == 1 ? "jk" : linkCfg.brand == 2 ? "daly" : "auto";
       if (linkRs485) {
+        c["btv"] = 2; // the website can pick a device for a pack / clear one pack
+        String btl = btListText();
+        if (btl.length()) c["btl"] = btl;
         Guard g;
         auto bt = c.createNestedObject("bt");
         for (int a = 0; a < 16; a++)
