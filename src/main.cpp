@@ -786,21 +786,13 @@ void bleWorker(void *) {
     w->writeValue(b.data(), b.size(), !w->canWriteNoResponse());
   };
   auto setBtm = [&](const String &st) { Guard g; btmStatus = st; };
-  // what RS485 knows about every pack right now
-  static btm::Pack bp[16];
-  auto packsNow = [&]() -> int {
-    int n = 0;
-    Guard g;
-    uint32_t now = millis();
-    for (int k = 0; k < 16; k++) {
-      const auto &q = shared.packs[k];
-      bp[k].ageMs = now - q.stamp;
-      bp[k].have = q.stamp && bp[k].ageMs < 180000;
-      bp[k].s = q.s;
-      memcpy(bp[k].serial, q.serial, 12);
-      n += bp[k].have;
-    }
-    return n;
+  // what RS485 knows about pack k right now (call with the Guard held: it points at the live data)
+  auto packAt = [&](int k) -> btm::Pack {
+    btm::Pack p;
+    const auto &q = shared.packs[k];
+    p.ageMs = millis() - q.stamp;
+    if (q.stamp && p.ageMs < 180000) { p.s = &q.s; p.serial = q.serial; }
+    return p;
   };
   // connect to one device and ask it who it is: 0 = answered as a JK, otherwise the reason it did not
   auto askJk = [&](const char *mac, uint8_t type, char *serial, jk::Sample &smp, bool &hv) -> uint8_t {
@@ -855,9 +847,8 @@ void bleWorker(void *) {
   };
   auto missing = [&]() -> int { // packs on the bus without Bluetooth
     int n = 0;
-    packsNow();
     Guard g;
-    for (int k = 0; k < 16; k++) n += bp[k].have && !btMap[k].mac[0];
+    for (int k = 0; k < 16; k++) n += packAt(k).s && !btMap[k].mac[0];
     return n;
   };
   auto runMatch = [&]() {
@@ -892,8 +883,13 @@ void bleWorker(void *) {
         bool hv;
         uint8_t why = askJk(d.mac, d.type, serial, smp, hv);
         if (why) { mark(d.mac, why, -1); vTaskDelay(pdMS_TO_TICKS(300)); continue; }
-        packsNow();
-        auto r = btm::pickPack(bp, 16, serial, hv, smp, d.name);
+        btm::Pick r;
+        {
+          Guard g;
+          btm::Pack bp[16];
+          for (int k = 0; k < 16; k++) bp[k] = packAt(k);
+          r = btm::pickPack(bp, 16, serial, hv, smp, d.name);
+        }
         if (r.pack < 0) mark(d.mac, r.unsure ? btm::UNSURE : btm::OTHER_JK, -1);
         else if (r.cost >= cost[r.pack]) mark(d.mac, btm::OTHER_JK, -1); // another device fits this pack better
         else {
@@ -907,7 +903,9 @@ void bleWorker(void *) {
       }
     }
     client->setConnectTimeout(8);
-    int total = packsNow(), n = total - missing(), jks = 0, heard;
+    int total = 0, jks = 0, heard;
+    { Guard g; for (int k = 0; k < 16; k++) total += packAt(k).s != nullptr; }
+    int n = total - missing();
     {
       BtLock l;
       heard = btSeen.heard();
@@ -934,9 +932,14 @@ void bleWorker(void *) {
     uint8_t why = btm::NO_LINK;
     for (int k = 0; k < 3 && why && why != btm::NOT_JK; k++) why = askJk(d.mac, d.type, serial, smp, hv);
     if (why) { mark(d.mac, why, -1); setBtm((why == btm::NOT_JK ? "set:notjk" : "set:nobt") + t); return; }
-    packsNow();
-    if (!bp[a].have) { setBtm("set:nodata" + t); return; }
-    bool same = (serial[0] && !strcmp(serial, bp[a].serial)) || (hv && btm::score(bp[a], smp) < btm::NEVER);
+    bool have, same;
+    {
+      Guard g;
+      auto p = packAt(a);
+      have = p.s != nullptr;
+      same = have && ((serial[0] && !strcmp(serial, p.serial)) || (hv && btm::score(p, smp) < btm::NEVER));
+    }
+    if (!have) { setBtm("set:nodata" + t); return; }
     if (!same) { mark(d.mac, btm::WRONG_PACK, a); setBtm("set:bad" + t); return; }
     keepLink(a, d);
     mark(d.mac, btm::MATCHED, a);
@@ -962,8 +965,9 @@ void bleWorker(void *) {
       jk::Sample t;
       bool d32 = jk::decode(pjBuf2, true, t), d24 = !d32 && jk::decode(pjBuf2, false, t);
       is32 = d32 || !d24;
-      packsNow(); // never write to a BMS that is clearly another pack
-      if ((d32 || d24) && bp[j.a].have && btm::score(bp[j.a], t) >= btm::NEVER) {
+      bool other = false; // never write to a BMS that is clearly another pack
+      if (d32 || d24) { Guard g; auto p = packAt(j.a); other = p.s && btm::score(p, t) >= btm::NEVER; }
+      if (other) {
         client->disconnect();
         pwSet(j.id, j.a, "refused: this Bluetooth is another pack, match it again", 3);
         return;
@@ -2470,7 +2474,9 @@ static void cloudTask(void *) {
     bool sentWscan = false;
     {
 #ifdef BATTLAB_FULL
-      { Guard g; DOC = 11264 + size_t(shared.bankN) * 1700; }
+      { Guard g; DOC = 10240 + size_t(shared.bankN) * 1700; }
+      String btl = linkRs485 ? btListText() : String();
+      if (btl.length()) DOC += btl.length() + 64;
       if (luxNow) DOC += 4096;
 #else
       DOC = luxNow ? 9216 : 6144;
@@ -2513,7 +2519,6 @@ static void cloudTask(void *) {
       c["lbrand"] = linkCfg.brand == 1 ? "jk" : linkCfg.brand == 2 ? "daly" : "auto";
       if (linkRs485) {
         c["btv"] = 2; // the website can pick a device for a pack / clear one pack
-        String btl = btListText();
         if (btl.length()) c["btl"] = btl;
         Guard g;
         auto bt = c.createNestedObject("bt");

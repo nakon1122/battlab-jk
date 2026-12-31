@@ -64,9 +64,9 @@ struct Seen {
   int8_t pack = -1;
 };
 class SeenList {
-  uint32_t ids[160];
+  uint16_t ids[160]; // short hashes: only used to count
   int idn = 0;
-  static uint32_t hash(const char *s) { uint32_t h = 2166136261u; while (*s) { h ^= uint8_t(*s++); h *= 16777619u; } return h; }
+  static uint16_t hash(const char *s) { uint32_t h = 2166136261u; while (*s) { h ^= uint8_t(*s++); h *= 16777619u; } return uint16_t(h ^ (h >> 16)); }
   static bool better(const Seen &a, const Seen &b) { return a.pri != b.pri ? a.pri > b.pri : a.rssi > b.rssi; }
 public:
   Seen d[MAX_SEEN];
@@ -75,7 +75,7 @@ public:
   void clear() { n = 0; idn = 0; }
   Seen *find(const char *mac) { for (int i = 0; i < n; i++) if (!strcmp(d[i].mac, mac)) return &d[i]; return nullptr; }
   void add(const char *mac, uint8_t type, const char *name, size_t nameLen, int rssi, bool jkService, bool connectable) {
-    uint32_t h = hash(mac);
+    uint16_t h = hash(mac);
     bool known = false;
     for (int i = 0; i < idn && !known; i++) known = ids[i] == h;
     if (!known && idn < 160) ids[idn++] = h;
@@ -103,11 +103,13 @@ public:
 };
 
 // ---- same pack? ----
-struct Pack { bool have = false; char serial[12] = {0}; jk::Sample s; uint32_t ageMs = 0; };
+// what RS485 knows about one pack; points at the live data (no copies: the board has little memory left)
+struct Pack { const jk::Sample *s = nullptr; const char *serial = nullptr; uint32_t ageMs = 0; };
 constexpr float NEVER = 1e9f;
 // 0 = identical, NEVER = certainly another pack. ageMs = how long before the Bluetooth sample RS485 heard the pack.
 inline float score(const Pack &p, const jk::Sample &b) {
-  const jk::Sample &a = p.s;
+  if (!p.s) return NEVER;
+  const jk::Sample &a = *p.s;
   if (!a.count || a.count != b.count) return NEVER;
   if (a.full > 0 && b.full > 0 && std::fabs(a.full - b.full) > .6f) return NEVER;
   float dc = std::fabs(float(a.cycles) - float(b.cycles)), ds = std::fabs(a.soc - b.soc), dq = std::fabs(a.capacity - b.capacity);
@@ -129,12 +131,12 @@ struct Pick { int pack = -1; float cost = NEVER; bool unsure = false; };
 inline Pick pickPack(const Pack *p, int n, const char *serial, bool haveSample, const jk::Sample &b, const char *name) {
   Pick r;
   if (serial && serial[0])
-    for (int k = 0; k < n; k++) if (p[k].have && p[k].serial[0] && !strcmp(p[k].serial, serial)) { r.pack = k; r.cost = 0; return r; }
+    for (int k = 0; k < n; k++) if (p[k].s && p[k].serial && p[k].serial[0] && !strcmp(p[k].serial, serial)) { r.pack = k; r.cost = 0; return r; }
   if (!haveSample) return r;
   float c[16], second = NEVER;
   int best = -1;
   for (int k = 0; k < n && k < 16; k++) {
-    c[k] = p[k].have ? score(p[k], b) : NEVER;
+    c[k] = score(p[k], b);
     if (c[k] >= NEVER) continue;
     if (best < 0 || c[k] < c[best]) { if (best >= 0) second = c[best]; best = k; }
     else if (c[k] < second) second = c[k];

@@ -29,11 +29,11 @@ int main() {
   assert(priority("x", 1, true, true) == 3 && priority("JK", 0, true, false) == -1);
 
   // the real bank (31 Dec), 70 other devices around, the packs heard last
-  Pack P[16];
+  Pack P[16]; static jk::Sample S[16], TS[16];
   struct { int a; float full; uint32_t cyc; float soc, cap, v; uint32_t rt; } B[6] = {
     {1, 330, 52, 99, 326.7f, 3.373f, 10057018}, {2, 330, 24, 99, 326.7f, 3.367f, 5057018}, {3, 320, 79, 80, 254.6f, 3.374f, 10053600},
     {4, 280, 0, 94, 263.3f, 3.362f, 757018}, {5, 280, 73, 77, 216.4f, 3.367f, 9057018}, {15, 330, 49, 98, 323.5f, 3.377f, 9957018}};
-  for (auto &b : B) { P[b.a].have = true; P[b.a].s = mk(b.full, b.cyc, b.soc, b.cap, b.v, b.rt); P[b.a].ageMs = 4000; }
+  for (auto &b : B) { S[b.a] = mk(b.full, b.cyc, b.soc, b.cap, b.v, b.rt); P[b.a].s = &S[b.a]; P[b.a].ageMs = 4000; }
   std::mt19937 rng(7);
   std::vector<Adv> air;
   char m[18];
@@ -57,7 +57,7 @@ int main() {
   // every pack is recognised by its own numbers, name or not, also a minute after RS485 heard it and under changing load
   for (int i = 0; i < 6; i++)
     for (int late = 0; late <= 60; late += 20) {
-      auto s = P[B[i].a].s;
+      auto s = S[B[i].a];
       Pack Q[16]; for (int k = 0; k < 16; k++) { Q[k] = P[k]; Q[k].ageMs = 4000 + late * 1000; }
       s.runtime += 4 + late; for (int k = 0; k < 16; k++) s.cells[k] += (late ? .012f : .002f); s.capacity += late * .01f; s.soc += late > 30;
       auto r = pickPack(Q, 16, "", true, s, "");
@@ -67,14 +67,14 @@ int main() {
   assert(pickPack(P, 16, "", true, mk(280, 12, 94, 263, 3.362f, 5555), "41112491676-04").pack == -1);
   auto o = mk(280, 0, 94, 263.3f, 3.362f, 757018); o.count = 20; assert(pickPack(P, 16, "", true, o, "").pack == -1);
   // two new, identical packs: the run time tells them apart; without it the pack number in the name, else "not sure"
-  Pack T[16]; for (int a : {1, 2}) { T[a].have = true; T[a].s = mk(280, 0, 50, 140, 3.300f, a == 1 ? 1000 : 1200); }
+  Pack T[16]; for (int a : {1, 2}) { TS[a] = mk(280, 0, 50, 140, 3.300f, a == 1 ? 1000 : 1200); T[a].s = &TS[a]; }
   assert(pickPack(T, 16, "", true, mk(280, 0, 50, 140, 3.300f, 1200), "").pack == 2 && pickPack(T, 16, "", true, mk(280, 0, 50, 140, 3.300f, 1001), "x-02").pack == 1);
-  T[1].s.runtime = T[2].s.runtime = 0;
+  TS[1].runtime = TS[2].runtime = 0;
   auto q = pickPack(T, 16, "", true, mk(280, 0, 50, 140, 3.300f, 0), "x"); assert(q.pack == -1 && q.unsure);
   assert(pickPack(T, 16, "", true, mk(280, 0, 50, 140, 3.300f, 0), "x-02").pack == 2);
   // serial number wins
-  strcpy(T[1].serial, "41112491676"); assert(pickPack(T, 16, "41112491676", false, jk::Sample(), "x-02").pack == 1);
+  T[1].serial = "41112491676"; assert(pickPack(T, 16, "41112491676", false, jk::Sample(), "x-02").pack == 1);
   // writing check: the right pack passes, another one does not
-  assert(score(P[4], P[4].s) < 60 && score(P[4], P[5].s) >= NEVER && score(P[1], P[2].s) >= NEVER);
+  assert(score(P[4], S[4]) < 60 && score(P[4], S[5]) >= NEVER && score(P[1], S[2]) >= NEVER);
   puts("bt_match OK");
 }
