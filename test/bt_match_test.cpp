@@ -23,6 +23,7 @@ int main() {
   // who can be a BMS
   assert(priority("JK_PB2A16S20P", 0, false, true) == 3);
   assert(priority("41112491676-04", 0, false, true) == 3);
+  assert(priority("JK48v330-1-01-03", 0, false, true) == 3 && priority("ANT-BLE32BHUB", 1, true, true) == -1 && priority("DG61306304", 0, false, true) == -1 && priority("DG6130630x", 0, false, true) == 2 && priority("[TV] UA40", 0, false, true) == -1);
   assert(priority("solar1", 0, false, true) == 2);
   assert(priority("", 0, false, true) == 1);
   assert(priority("", 1, false, true) == -1 && priority("Buds", 1, false, true) == 0);

@@ -43,13 +43,20 @@ inline int nameSuffix(const char *name) {
   int v = atoi(name + n - d);
   return v <= 15 ? v : -1;
 }
+inline bool isDongle(const char *n) { // LuxPower Wi-Fi dongle: DG + 8 digits
+  if ((n[0] | 32) != 'd' || (n[1] | 32) != 'g' || strlen(n) != 10) return false;
+  for (int i = 2; i < 10; i++) if (n[i] < '0' || n[i] > '9') return false;
+  return true;
+}
 // 3 = says it is a BMS, 2 = named, fixed address, 1 = fixed address, 0 = named with a random address,
 // -1 = not worth a try: phones, earbuds and tags (random address, no name) and beacons (cannot be connected).
 inline int priority(const char *name, uint8_t type, bool jkService, bool connectable) {
   if (!connectable) return -1;
   char up[5] = {0};
   for (int i = 0; i < 4 && name[i]; i++) up[i] = name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i];
-  if (jkService || !strncmp(up, "JK", 2)) return 3;
+  if (!strncmp(up, "JK", 2)) return 3;
+  if (!strncmp(up, "ANT-", 4) || !strncmp(up, "DALY", 4) || !strncmp(up, "DL-", 3) || !strncmp(up, "[TV]", 4) || isDongle(name)) return -1; // another make, a TV, an inverter dongle
+  if (jkService) return 3;
   if (nameSuffix(name) >= 0 && strlen(name) >= 10) return 3; // renamed pack: serial + pack number
   bool random = type & 1;
   if (!random) return name[0] ? 2 : 1;
@@ -62,6 +69,7 @@ struct Seen {
   int8_t rssi = -127, pri = 0;
   uint8_t st = WAITING, tries = 0;
   int8_t pack = -1;
+  char diag[16] = {0}; // write types + bytes received, to find out why a BMS stays silent
 };
 class SeenList {
   uint16_t ids[160]; // short hashes: only used to count

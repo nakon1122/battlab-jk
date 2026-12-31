@@ -38,14 +38,14 @@
 #define BATTLAB_FULL 1
 #endif
 #if defined(BATTLAB_ES3C40)
-#define BATTLAB_FW "2.10.2-es3c40"
+#define BATTLAB_FW "2.10.3-es3c40"
 #define BATTLAB_BOARD "es3c40"
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #define BATTLAB_FW "2.10.1-cyd35"
 #define BATTLAB_BOARD "cyd35"
 #else
-#define BATTLAB_FW "2.10.2-s3"
+#define BATTLAB_FW "2.10.3-s3"
 #endif
 #ifdef BATTLAB_ES3C40
 #define RS485_RX_DEF 44 // UART header on the ES3C40 (RXD/TXD/5V/GND)
@@ -164,12 +164,12 @@ static String btListText() { // "mac|name|rssi|status|pack;" for the website, 30
   BtLock l;
   if (!btSeenAt || int32_t(millis() - btSeenAt) > 1800000) return o;
   int k = 0;
-  o.reserve(900);
+  o.reserve(1000);
   for (int i = 0; i < btSeen.n && k < 16; i++) {
     const auto &e = btSeen.d[i];
     if (e.pri < 1 && e.st == btm::WAITING) continue;
     if (e.st == btm::NOT_JK && e.pri < 2) continue;
-    o += String(e.mac) + "|" + e.name + "|" + int(e.rssi) + "|" + int(e.st) + "|" + int(e.pack) + ";";
+    o += String(e.mac) + "|" + e.name + "|" + int(e.rssi) + "|" + int(e.st) + "|" + int(e.pack) + "|" + e.diag + ";";
     k++;
   }
   return o;
@@ -756,19 +756,31 @@ void bleWorker(void *) {
   };
 #ifdef BATTLAB_FULL
   // ---- RS485 bank: Bluetooth is used only to match packs and to change their settings ----
-  static uint8_t pjBuf[300], pjBuf2[300];
-  int pjWhy = 0; // why the last pjConnect failed: 1 no link, 2 not a JK (no FFE0 / FFE1)
+  static uint8_t pjBuf[300];
+  int pjWhy = 0;      // why the last pjConnect failed: 1 no link, 2 not a JK (no FFE0 / FFE1)
+  bool pjResp = false; // write type this BMS answers to
+  char pjDiag[16] = {0};
   auto pjConnect = [&](const char *mac, uint8_t type, NimBLERemoteCharacteristic *&w) -> bool {
     w = nullptr;
     pjWhy = 1;
+    pjDiag[0] = 0;
     if (client->isConnected()) client->disconnect();
     xQueueReset(queue);
+    notifyBytes = 0;
     if (!client->connect(NimBLEAddress(mac, type))) return false;
     NimBLERemoteService *sv = client->getService(NimBLEUUID(uint16_t(0xffe0)));
-    NimBLERemoteCharacteristic *c1 = sv ? sv->getCharacteristic(NimBLEUUID(uint16_t(0xffe1))) : nullptr;
-    if (!c1 || !c1->canNotify() || !c1->subscribe(true, notify)) { pjWhy = client->isConnected() ? 2 : 1; client->disconnect(); return false; }
+    NimBLERemoteCharacteristic *rxc = nullptr;
+    if (sv) // some modules have two FFE1: one to write, one that notifies
+      if (auto cs = sv->getCharacteristics(true))
+        jk::selectChannels(*cs, w, rxc, [](NimBLERemoteCharacteristic *x) { return x->getUUID() == NimBLEUUID(uint16_t(0xffe1)); });
+    bool ok = false;
+    for (int k = 0; k < 2 && w && rxc && !ok; k++) {
+      ok = rxc->subscribe(true, notify, true);
+      if (!ok) delay(200);
+    }
+    if (!ok) { pjWhy = client->isConnected() ? 2 : 1; w = nullptr; client->disconnect(); return false; }
+    snprintf(pjDiag, sizeof pjDiag, "%s%s%s", w->canWriteNoResponse() ? "w" : "", w->canWrite() ? "W" : "", w == rxc ? "" : "2");
     pjWhy = 0;
-    w = c1;
     return true;
   };
   auto pjWait = [&](jk::Parser &P, uint8_t want, uint32_t ms, uint8_t *out) -> bool {
@@ -783,7 +795,45 @@ void bleWorker(void *) {
   };
   auto pjSend = [&](NimBLERemoteCharacteristic *w, uint8_t cmd) {
     auto b = jk::request(cmd);
-    w->writeValue(b.data(), b.size(), !w->canWriteNoResponse());
+    w->writeValue(b.data(), b.size(), pjResp);
+  };
+  struct Talk { char serial[12]; jk::Sample s; bmsw::JkSettings js; bool hv, hs, is32; };
+  // Get a JK talking. New modules (ZX-D30, address A4:C1:38) ignore everything in the first second after the
+  // link is up and may answer only one of the two write types, so both are tried in turn until one works.
+  auto pjTalk = [&](NimBLERemoteCharacteristic *w, jk::Parser &P, uint32_t ms, bool wantSettings, Talk &k) {
+    k.serial[0] = 0;
+    k.hv = k.hs = false;
+    k.is32 = true;
+    vTaskDelay(pdMS_TO_TICKS(900));
+    bool first = !w->canWriteNoResponse(), other = first ? !w->canWriteNoResponse() : w->canWrite();
+    bool answered = false, asked = false; // answered: the write type is known; asked: 0x96 went out after that
+    int idx = 0, after = 0;
+    uint32_t t0 = millis(), last = 0;
+    Chunk ck;
+    while (client->isConnected() && millis() - t0 < ms && !(k.hv && (k.hs || !wantSettings))) {
+      uint32_t now = millis();
+      if (!idx || (answered && !asked) || now - last > (answered ? 2500u : 1200u)) {
+        if (!answered) pjResp = (idx / 2) & 1 ? other : first;
+        else if (++after > 2) { pjResp = pjResp == first ? other : first; after = 1; } // that late answer belonged to the other type
+        pjSend(w, answered || (idx & 1) ? 0x96 : 0x97);
+        asked = answered;
+        last = now;
+        idx++;
+      }
+      if (xQueueReceive(queue, &ck, pdMS_TO_TICKS(50)) != pdTRUE) continue;
+      P.feed(ck.data, ck.n, [&](const uint8_t *b) {
+        if (!answered) { answered = true; asked = !(idx & 1); } // the last request was 0x96 when idx is even
+        if (b[4] == 3) serialOf(b, k.serial);
+        else if (b[4] == 1) k.hs = bmsw::parseJkSettings(b, k.js) || k.hs;
+        else if (b[4] == 2 && !k.hv) {
+          k.is32 = jk::decode(b, true, k.s);
+          k.hv = k.is32 || jk::decode(b, false, k.s);
+          if (!k.hv) k.is32 = true;
+        }
+      });
+    }
+    size_t n = strlen(pjDiag);
+    snprintf(pjDiag + n, sizeof pjDiag - n, " %u%s", unsigned(notifyBytes), answered ? (pjResp ? "R" : "N") : "");
   };
   auto setBtm = [&](const String &st) { Guard g; btmStatus = st; };
   // what RS485 knows about pack k right now (call with the Guard held: it points at the live data)
@@ -795,24 +845,18 @@ void bleWorker(void *) {
     return p;
   };
   // connect to one device and ask it who it is: 0 = answered as a JK, otherwise the reason it did not
-  auto askJk = [&](const char *mac, uint8_t type, char *serial, jk::Sample &smp, bool &hv) -> uint8_t {
+  static Talk talk;
+  auto askJk = [&](const char *mac, uint8_t type, uint32_t ms) -> uint8_t {
     NimBLERemoteCharacteristic *w;
-    serial[0] = 0;
-    hv = false;
     if (!pjConnect(mac, type, w)) return pjWhy == 1 ? btm::NO_LINK : btm::NOT_JK;
     jk::Parser P;
-    pjSend(w, 0x97);
-    if (pjWait(P, 3, 3000, pjBuf)) serialOf(pjBuf, serial);
-    for (int k = 0; k < 2 && !hv; k++) {
-      pjSend(w, 0x96);
-      if (pjWait(P, 2, 4000, pjBuf)) hv = jk::decode(pjBuf, true, smp) || jk::decode(pjBuf, false, smp);
-    }
+    pjTalk(w, P, ms, false, talk);
     client->disconnect();
-    return serial[0] || hv ? 0 : btm::NO_DATA;
+    return talk.serial[0] || talk.hv ? 0 : btm::NO_DATA;
   };
   auto mark = [&](const char *mac, uint8_t st, int pack) {
     BtLock l;
-    if (auto *e = btSeen.find(mac)) { e->st = st; e->pack = int8_t(pack); }
+    if (auto *e = btSeen.find(mac)) { e->st = st; e->pack = int8_t(pack); memcpy(e->diag, pjDiag, sizeof e->diag); }
     btSeenAt = millis() | 1;
   };
   auto keepLink = [&](int k, const btm::Seen &d) {
@@ -874,21 +918,18 @@ void bleWorker(void *) {
         if (d.st != btm::WAITING && d.st != btm::NO_LINK && d.st != btm::NO_DATA) continue;
         int own = linked(d.mac);
         if (own >= 0 && !recheck) { mark(d.mac, btm::MATCHED, own); continue; }
-        if (d.tries >= (d.pri >= 3 || own >= 0 ? 3 : d.pri >= 1 ? 2 : 1) || d.rssi < -95) continue;
+        if (d.tries >= (d.st == btm::NO_DATA ? 2 : d.pri >= 3 || own >= 0 ? 3 : d.pri >= 1 ? 2 : 1) || d.rssi < -95) continue;
         if (d.pri < 3 && own < 0 && !d.tries && ++others > 8) continue; // a few unknown neighbours per round, the likely ones first
         { BtLock l; if (auto *e = btSeen.find(d.mac)) e->tries++; }
         setBtm(String("check:") + (i + 1) + "/" + n);
-        char serial[12];
-        jk::Sample smp;
-        bool hv;
-        uint8_t why = askJk(d.mac, d.type, serial, smp, hv);
+        uint8_t why = askJk(d.mac, d.type, d.tries ? 14000 : 8000);
         if (why) { mark(d.mac, why, -1); vTaskDelay(pdMS_TO_TICKS(300)); continue; }
         btm::Pick r;
         {
           Guard g;
           btm::Pack bp[16];
           for (int k = 0; k < 16; k++) bp[k] = packAt(k);
-          r = btm::pickPack(bp, 16, serial, hv, smp, d.name);
+          r = btm::pickPack(bp, 16, talk.serial, talk.hv, talk.s, d.name);
         }
         if (r.pack < 0) mark(d.mac, r.unsure ? btm::UNSURE : btm::OTHER_JK, -1);
         else if (r.cost >= cost[r.pack]) mark(d.mac, btm::OTHER_JK, -1); // another device fits this pack better
@@ -926,18 +967,15 @@ void bleWorker(void *) {
       if (auto *e = btSeen.find(mac.c_str())) { d = *e; known = true; }
     }
     if (!known) { setBtm("set:nobt" + t); return; }
-    char serial[12];
-    jk::Sample smp;
-    bool hv;
     uint8_t why = btm::NO_LINK;
-    for (int k = 0; k < 3 && why && why != btm::NOT_JK; k++) why = askJk(d.mac, d.type, serial, smp, hv);
-    if (why) { mark(d.mac, why, -1); setBtm((why == btm::NOT_JK ? "set:notjk" : "set:nobt") + t); return; }
+    for (int k = 0; k < 3 && why && why != btm::NOT_JK; k++) why = askJk(d.mac, d.type, 12000);
+    if (why) { mark(d.mac, why, -1); setBtm((why == btm::NOT_JK ? "set:notjk" : why == btm::NO_DATA ? "set:silent" : "set:nobt") + t); return; }
     bool have, same;
     {
       Guard g;
       auto p = packAt(a);
       have = p.s != nullptr;
-      same = have && ((serial[0] && !strcmp(serial, p.serial)) || (hv && btm::score(p, smp) < btm::NEVER));
+      same = have && ((talk.serial[0] && !strcmp(talk.serial, p.serial)) || (talk.hv && btm::score(p, talk.s) < btm::NEVER));
     }
     if (!have) { setBtm("set:nodata" + t); return; }
     if (!same) { mark(d.mac, btm::WRONG_PACK, a); setBtm("set:bad" + t); return; }
@@ -955,35 +993,26 @@ void bleWorker(void *) {
     pwSet(j.id, j.a, "", 0);
     if (!L.mac[0] || (!pjConnect(L.mac, L.type, w) && !pjConnect(L.mac, L.type, w))) { pwSet(j.id, j.a, "", 4); return; }
     jk::Parser P;
-    pjSend(w, 0x97);
-    pjWait(P, 3, 2000, pjBuf);
-    pjSend(w, 0x96);
-    bmsw::JkSettings before;
-    bool hb = pjWait(P, 1, 5000, pjBuf) && bmsw::parseJkSettings(pjBuf, before);
-    bool is32 = true;
-    if (pjWait(P, 2, 2500, pjBuf2)) {
-      jk::Sample t;
-      bool d32 = jk::decode(pjBuf2, true, t), d24 = !d32 && jk::decode(pjBuf2, false, t);
-      is32 = d32 || !d24;
-      bool other = false; // never write to a BMS that is clearly another pack
-      if (d32 || d24) { Guard g; auto p = packAt(j.a); other = p.s && btm::score(p, t) >= btm::NEVER; }
-      if (other) {
-        client->disconnect();
-        pwSet(j.id, j.a, "refused: this Bluetooth is another pack, match it again", 3);
-        return;
-      }
+    pjTalk(w, P, 14000, true, talk);
+    if (!talk.hv && !talk.hs) { client->disconnect(); pwSet(j.id, j.a, "", 4); return; } // silent: never write blind
+    bool hb = talk.hs, is32 = talk.is32, other = false;
+    if (talk.hv) { Guard g; auto p = packAt(j.a); other = p.s && btm::score(p, talk.s) >= btm::NEVER; }
+    if (other) { // never write to a BMS that is clearly another pack
+      client->disconnect();
+      pwSet(j.id, j.a, "refused: this Bluetooth is another pack, match it again", 3);
+      return;
     }
     std::array<uint8_t, 20> f;
     if (j.isSwitch) f = bmsw::jkWriteFrame(bmsw::JK_SW_REG[j.idx], j.on ? 1 : 0);
     else {
       const auto &p = bmsw::JK_PARAMS[j.idx];
       if (hb) {
-        const char *e = bmsw::checkJkValue(before, j.idx, j.value);
+        const char *e = bmsw::checkJkValue(talk.js, j.idx, j.value);
         if (e) { client->disconnect(); pwSet(j.id, j.a, String("refused: ") + e, 3); return; }
       }
       f = bmsw::jkWriteFrame(is32 ? p.reg32 : p.reg24, bmsw::jkRaw(j.idx, j.value));
     }
-    w->writeValue(f.data(), f.size(), !w->canWriteNoResponse());
+    w->writeValue(f.data(), f.size(), pjResp);
     pwSet(j.id, j.a, "", 1);
     delay(600);
     xQueueReset(queue);
