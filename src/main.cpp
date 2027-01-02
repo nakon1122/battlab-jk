@@ -39,14 +39,14 @@
 #define BATTLAB_FULL 1
 #endif
 #if defined(BATTLAB_ES3C40)
-#define BATTLAB_FW "2.13.0-es3c40"
+#define BATTLAB_FW "2.13.1-es3c40"
 #define BATTLAB_BOARD "es3c40"
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #define BATTLAB_FW "2.10.1-cyd35"
 #define BATTLAB_BOARD "cyd35"
 #else
-#define BATTLAB_FW "2.13.0-s3"
+#define BATTLAB_FW "2.13.1-s3"
 #endif
 #ifdef BATTLAB_ES3C40
 #define RS485_RX_DEF 44 // UART header on the ES3C40 (RXD/TXD/5V/GND)
@@ -561,6 +561,35 @@ const char *bmsSetSwitch(int which, bool on, int addr) {
 }
 
 #ifdef BATTLAB_FULL
+// What each matched BMS can write, kept so the website knows it after a restart ("a,mac,hex;")
+static void btCanSave() {
+  String o;
+  {
+    Guard g;
+    for (int a = 0; a < 16; a++) {
+      const auto &j = shared.packs[a].js;
+      if (!btMap[a].mac[0] || !j.can) continue;
+      char t[20];
+      snprintf(t, sizeof t, "%08lx%08lx", (unsigned long)(j.can >> 32), (unsigned long)(j.can & 0xFFFFFFFFu));
+      o += String(a) + "," + btMap[a].mac + "," + t + ";";
+    }
+  }
+  Preferences p;
+  p.begin("battlab-jk", false);
+  if (p.getString("btcan", "") != o) p.putString("btcan", o);
+  p.end();
+}
+static void btCanLoad(const String &o) { // after btMap is filled
+  for (int i = 0; i < int(o.length());) {
+    int e = o.indexOf(';', i);
+    if (e < 0) break;
+    int c1 = o.indexOf(',', i), c2 = o.indexOf(',', c1 + 1);
+    int a = o.substring(i, c1).toInt();
+    if (c1 > 0 && c2 > c1 && c2 < e && a >= 0 && a < 16 && o.substring(c1 + 1, c2) == btMap[a].mac)
+      shared.packs[a].js.can = strtoull(o.substring(c2 + 1, e).c_str(), nullptr, 16);
+    i = e + 1;
+  }
+}
 static void btSave() { // "a,mac,type,name;..."
   String o;
   for (int a = 0; a < 16; a++)
@@ -573,7 +602,7 @@ static void btSave() { // "a,mac,type,name;..."
 static void btLoad() {
   Preferences p;
   p.begin("battlab-jk", true);
-  String s = p.getString("btmap", "");
+  String s = p.getString("btmap", ""), can = p.getString("btcan", "");
   p.end();
   int i = 0;
   while (i < (int)s.length()) {
@@ -590,6 +619,7 @@ static void btLoad() {
     btMap[a].type = it.substring(c2 + 1, c3).toInt();
     strncpy(btMap[a].name, it.substring(c3 + 1).c_str(), sizeof(btMap[a].name) - 1);
   }
+  btCanLoad(can);
 }
 static void pwSet(uint32_t id, uint8_t a, const String &what, uint8_t st) {
   Guard g;
@@ -901,6 +931,12 @@ void bleWorker(void *) {
     if (!pjConnect(mac, type, w)) return pjWhy == 1 ? btm::NO_LINK : btm::NOT_JK;
     jk::Parser P;
     pjTalk(w, P, ms, false, talk);
+    if (talk.hv && talk.is32 && !talk.serial[0] && client->isConnected()) { // the cells came first: ask for the info once more
+      xQueueReset(queue);
+      P.reset();
+      pjSend(w, 0x97);
+      if (pjWait(P, 3, 2500, pjBuf)) { serialOf(pjBuf, talk.serial); bmsw::parseJkInfo(pjBuf, talk.js); }
+    }
     client->disconnect();
     return talk.serial[0] || talk.hv ? 0 : btm::NO_DATA;
   };
@@ -908,6 +944,18 @@ void bleWorker(void *) {
     BtLock l;
     if (auto *e = btSeen.find(mac)) { e->st = st; e->pack = int8_t(pack); memcpy(e->diag, pjDiag, sizeof e->diag); }
     btSeenAt = millis() | 1;
+  };
+  // the device-info frame seen while asking a BMS who it is says which settings it has
+  auto learnInfo = [&](int k) {
+    if (!talk.js.info) return;
+    {
+      Guard g;
+      auto &j = shared.packs[k].js;
+      j.info = true;
+      j.can = talk.js.can;
+      for (int i : {bmsw::P_RCV_H, bmsw::P_RFV_H, bmsw::P_REBULK}) j.v[i] = talk.js.v[i];
+    }
+    btCanSave();
   };
   auto keepLink = [&](int k, const btm::Seen &d) {
     {
@@ -988,6 +1036,7 @@ void bleWorker(void *) {
           cost[r.pack] = r.cost;
           strcpy(who[r.pack], d.mac);
           keepLink(r.pack, d);
+          learnInfo(r.pack);
           mark(d.mac, btm::MATCHED, r.pack);
         }
         vTaskDelay(pdMS_TO_TICKS(300));
@@ -1030,6 +1079,7 @@ void bleWorker(void *) {
     if (!have) { setBtm("set:nodata" + t); return; }
     if (!same) { mark(d.mac, btm::WRONG_PACK, a); setBtm("set:bad" + t); return; }
     keepLink(a, d);
+    learnInfo(a);
     mark(d.mac, btm::MATCHED, a);
     setBtm("set:ok" + t);
   };
@@ -1147,6 +1197,7 @@ void bleWorker(void *) {
     }
     client->disconnect();
     if (have) { Guard g; keepSettings(a, now); }
+    if (now.info) btCanSave();
     bsEnd(BS_DONE);
   };
   auto packJobs = [&]() {

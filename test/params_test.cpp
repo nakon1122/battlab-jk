@@ -18,6 +18,8 @@ static void batch() {
   JkSettings s;
   assert(parseJkSettings(f, s) && s.cells == 16 && s.ctl == 0x0350);
   assert(near(s.v[P_SLEEP_V], 3.35f) && near(s.v[P_RCV], 3.45f) && near(s.v[P_DSG_UTP], -20) && near(s.v[P_HEAT_OFF], 5) && near(s.v[P_SLEEP_H], 24) && near(s.v[P_PRECHARGE], 5) && near(s.v[P_CHG_UTPR], 0));
+  { char q[300]; jkExtText(s, q, sizeof q); puts(q); assert(std::string(q) == "3350,3445,2510,3450,3350,30,60,300,60,1500,60,600,600,0,700,-20,-10,5,0,5,24,,,,;848;16;000000000"); } // shown anyway
+  { JkSettings z = s; z.v[P_SC_DELAY] = 5; assert(checkJkValue(z, P_SC_DELAY, 1500) && !checkJkValue(s, P_SC_DELAY, 1000)); }
   assert(!jkHas(s, P_RCV) && jkHas(s, P_COC_DELAY) && !jkHasSwitch(s, 3)); // the BMS has not said what it can write yet
   for (int r : {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 0x27, 0x28, 0x2B, 0x2D, 0x2E, 0x2F, 0x30, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x6E, 0xB3, 0xB4}) d[150 + r / 8] |= uint8_t(1 << r % 8);
   d[266] = 10; d[267] = 60; d[278] = 0;

@@ -191,6 +191,8 @@ inline const char *checkJkValue(const JkSettings &cur, int idx, float v, bool *r
   if (!cur.valid) return "settings not read yet";
   const JkParam &p = JK_PARAMS[idx];
   if (std::isnan(v) || v < p.min - 1e-6f || v > p.max + 1e-5f) return "out of safe range";
+  // Some models count this delay in another unit (they report 5 where others report 1500): never mix the two.
+  if (idx == P_SC_DELAY && cur.ext && cur.v[idx] < 100.f) return "this BMS counts the short-circuit delay in another unit";
   for (const JkPair &q : JK_PAIRS) { // only the relations of this setting: what is already odd elsewhere must not block it
     if (q.hi != idx && q.lo != idx) continue;
     if ((q.hi >= JK_PARAM_COUNT || q.lo >= JK_PARAM_COUNT) && (!cur.ext || !jkHas(cur, q.hi) || !jkHas(cur, q.lo))) continue;
@@ -283,7 +285,9 @@ struct JkBatch {
 inline int jkExtText(const JkSettings &s, char *out, int cap) {
   int k = 0;
   for (int i = JK_PARAM_COUNT; i < JK_ALL_COUNT && k < cap - 40; i++) {
-    bool have = jkHas(s, i) && JK_PARAMS[i].from != 2;
+    const JkParam &p = JK_PARAMS[i];
+    // no list of settings from this BMS yet: show what the settings frame holds, writing finds out first
+    bool have = p.from == 1 ? (s.can || !s.is32 ? jkHas(s, i) : true) : p.from == 3 && s.info && jkHas(s, i);
     k += have ? snprintf(out + k, size_t(cap - k), "%s%ld", i > JK_PARAM_COUNT ? "," : "", long(jkRaw(i, s.v[i])))
               : snprintf(out + k, size_t(cap - k), "%s", i > JK_PARAM_COUNT ? "," : "");
   }

@@ -49,7 +49,7 @@ struct NimBLEAddr2 { std::string m; };
 #define NimBLEAddress(m, t) NimBLEAddr2{m}
 struct Client { int to = 8; bool up = false; void setConnectTimeout(int n) { to = n; } void disconnect() { up = false; q_.clear(); } bool isConnected() { return up; } bool connect(NimBLEAddr2); NimBLERemoteService *getService(NimBLEUUID); } clientObj, *client = &clientObj;
 static bool otaBusy = false, bleOtaBusy = false; typedef int QueueHandle_t; static int queue = 0; void xQueueReset(int) { q_.clear(); }
-static int saves = 0; static void btSave() { saves++; }
+static int saves = 0; static void btSave() { saves++; } static void btCanSave() { saves++; }
 namespace bmsw { struct JkSettings { float v[JK_PARAM_COUNT]{}; bool sw[SW_COUNT]{}; bool valid = false; }; }
 struct Sh { struct Pack { jk::Sample s; uint32_t stamp = 0; bmsw::JkSettings js; uint32_t setStamp = 0; char serial[12] = {0}; } packs[16]; String lastWrite; uint8_t busMode = 1; } shared;
 '''
@@ -128,6 +128,8 @@ int main() {
     for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) put(b, at[i], uint32_t(va[i]));
     if (list) memset(d.info.data() + 150, 0xFF, 32); d.info[266] = 10; d.info[267] = 60; };
   for (int i = 0; i < 6; i++) { snprintf(m, 18, "98:da:20:07:79:%02x", 0xf0 + i); setup(m, i != 4); }
+  btClearOne = -1; btClearWanted = true; packJobs(); fresh(); btMatchWanted = true; packJobs(); assert(btmStatus.v.find(":6:6") != std::string::npos);
+  for (int i = 0; i < 6; i++) { auto &j = shared.packs[A[i]].js; printf("pack %d: info %d can %llx\n", A[i], j.info, (unsigned long long)j.can); assert(j.info == (i != 4) && (i == 4) == !j.can); } // the search also learns what each BMS can write
   auto many = [&](uint8_t a, const char *s_, const char *w_) { fresh(); bsB = new bmsw::JkBatch; assert(bsB->parse(s_, false) && bsB->parse(w_, true)); bsAddr = a; bsSt = BS_WAIT; wrote = conns = 0; uint32_t t1 = T; packJobs(); assert(!bsB); printf("pack %d: state %d, %s  (%d writes, %d links, %u ms)\n", a, int(bsSt), bsText.c_str(), wrote, conns, T - t1); return bsText.v; };
   const char *S1 = "4:2800,2:2900,3:3200,1:3400,0:3600,18:3500,16:3480,30:-15,36:20,39:80,8:150000";
   assert(many(1, S1, "6:0,3:1") == "4:1,2:1,3:1,1:1,0:1,18:1,16:1,30:1,36:1,39:1,8:1,s6:1,s3:1" && bsSt == BS_DONE && wroteTo == "98:da:20:07:79:f0");
