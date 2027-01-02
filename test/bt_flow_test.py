@@ -8,6 +8,8 @@ def cut(a, b):
     i = s.index(a); return s[i:s.index(b, i)]
 glob = cut('struct BtLink {', 'struct PackJob')
 glob += cut('struct PackJob', '#endif')
+glob += cut('enum BsState', 'static volatile bool linkRs485')
+bsend = cut('static void bsEnd(uint8_t st) {', 'static const char *bmsBatch')
 body = cut('  static uint8_t pjBuf[300];', '#endif\n  for (;;) {')
 serial = cut('static void serialOf(', '#endif')
 H = r'''
@@ -49,7 +51,7 @@ struct Client { int to = 8; bool up = false; void setConnectTimeout(int n) { to 
 static bool otaBusy = false, bleOtaBusy = false; typedef int QueueHandle_t; static int queue = 0; void xQueueReset(int) { q_.clear(); }
 static int saves = 0; static void btSave() { saves++; }
 namespace bmsw { struct JkSettings { float v[JK_PARAM_COUNT]{}; bool sw[SW_COUNT]{}; bool valid = false; }; }
-struct Sh { struct Pack { jk::Sample s; uint32_t stamp = 0; bmsw::JkSettings js; uint32_t setStamp = 0; char serial[12] = {0}; } packs[16]; String lastWrite; } shared;
+struct Sh { struct Pack { jk::Sample s; uint32_t stamp = 0; bmsw::JkSettings js; uint32_t setStamp = 0; char serial[12] = {0}; } packs[16]; String lastWrite; uint8_t busMode = 1; } shared;
 '''
 print('assembling')
 P = (R / 'include/bms_params.h').read_text(encoding='utf-8')
@@ -57,7 +59,7 @@ hasSettings = 'struct JkSettings' in P
 if hasSettings: H = re.sub(r'namespace bmsw \{ struct JkSettings.*\n', '', H)
 MAIN = r'''
 // how a module behaves: mute = ms after connecting in which it ignores everything; type 0 answers any write, 1 only write commands, 2 only write requests
-struct Dev { jk::Sample s; char serial[12]; int refuse; bool jk; int mute = 0, type = 0; bool split = false; float set[bmsw::JK_PARAM_COUNT] = {}; bool sw = true; };
+struct Dev { jk::Sample s; char serial[12]; int refuse; bool jk; int mute = 0, type = 0; bool split = false; bool sw = true; std::vector<uint8_t> f, info; int deaf = 0; };
 static std::map<std::string, Dev> room; static std::string now_; static int conns = 0, wrote = 0; static std::string wroteTo; static uint32_t upAt = 0;
 static void put(uint8_t *b, unsigned i, uint32_t n, unsigned len = 4) { while (len--) { b[i++] = n; n >>= 8; } }
 static void cellsOf(const jk::Sample &s, uint8_t *b) { memset(b, 0, 300); b[0] = 0x55; b[1] = 0xAA; b[2] = 0xEB; b[3] = 0x90; b[4] = 2; float t = 0; for (int i = 0; i < 16; i++) { put(b, 6 + 2 * i, uint32_t(s.cells[i] * 1000 + .5f), 2); t += s.cells[i]; } put(b, 70, 0xFFFF); put(b, 150, uint32_t(t * 1000)); b[173] = uint8_t(s.soc); put(b, 174, uint32_t(s.capacity * 1000)); put(b, 178, uint32_t(s.full * 1000)); put(b, 182, s.cycles); put(b, 194, s.runtime + (T - 1000000) / 1000); b[299] = jk::sum(b, 299); }
@@ -69,9 +71,20 @@ void NimBLERemoteCharacteristic::writeValue(const uint8_t *p, size_t n, bool res
   assert(n == 20 && (resp ? wr : wn)); auto &d = room[now_]; T += resp ? 60 : 5;
   if (T - upAt < uint32_t(d.mute) || (d.type == 1 && resp) || (d.type == 2 && !resp)) return;
   uint8_t b[300]; memset(b, 0, 300); b[0] = 0x55; b[1] = 0xAA; b[2] = 0xEB; b[3] = 0x90;
-  if (p[4] == 0x97) { b[4] = 3; memcpy(b + 86, d.serial, 11); b[299] = jk::sum(b, 299); push(b); }
-  else if (p[4] == 0x96) { b[4] = 1; for (int i = 0; i < 40; i++) put(b, 6 + 4 * i, 3400); put(b, 118, 1); put(b, 122, d.sw); put(b, 126, 1); put(b, 114, 16); b[299] = jk::sum(b, 299); push(b); cellsOf(d.s, b); push(b); }
-  else { wrote++; wroteTo = now_; }
+  if (p[4] == 0x97) { if (d.info.size()) memcpy(b, d.info.data(), 300); b[4] = 3; memcpy(b + 86, d.serial, 11); b[299] = jk::sum(b, 299); push(b); }
+  else if (p[4] == 0x96) { b[4] = 1; for (int i = 0; i < 40; i++) put(b, 6 + 4 * i, 3400); put(b, 118, 1); put(b, 122, d.sw); put(b, 126, 1); put(b, 114, 16); if (d.f.size()) memcpy(b, d.f.data(), 300); b[299] = jk::sum(b, 299); push(b); cellsOf(d.s, b); push(b); }
+  else {
+    wrote++; wroteTo = now_;
+    if (d.f.size() && p[4] != d.deaf) // a BMS that takes the value (d.deaf: register it ignores)
+      for (int i = 0; i < bmsw::JK_ALL_COUNT; i++) {
+        const auto &q = bmsw::JK_PARAMS[i];
+        if (q.reg32 != p[4]) continue;
+        assert(p[5] == q.len);
+        if (q.from == 2) d.s.soc = p[6];
+        else put((q.from == 3 ? d.info : d.f).data(), q.offset, p[6] | p[7] << 8 | p[8] << 16 | uint32_t(p[9]) << 24, q.len);
+      }
+    if (d.f.size()) for (auto &c : bmsw::JK_CTL) if (c.reg == p[4]) { uint16_t v = uint16_t(d.f[282] | d.f[283] << 8); v = uint16_t((v & ~(1 << c.bit)) | (p[6] << c.bit)); put(d.f.data(), 282, v, 2); }
+  }
 }
 int main() {
 #include "/tmp/bt_body.inc"
@@ -106,11 +119,32 @@ int main() {
   conns = 0; fresh(); btMatchWanted = true; packJobs(); printf("recheck %s, %d connections\n", btmStatus.c_str(), conns); assert(conns >= 6 && btmStatus.v.find(":6:6") != std::string::npos);
   // a pack out of reach: the others are matched, the search ends by itself
   btClearOne = -1; btClearWanted = true; packJobs(); room["98:da:20:07:79:f4"].refuse = 999; t0 = T; fresh(); btMatchWanted = true; packJobs(); printf("%s in %u s\n", btmStatus.c_str(), (T - t0) / 1000); assert(btmStatus.v.find(":5:6") != std::string::npos && T - t0 < 270000);
+  // ---- several settings for one pack in one link
+  fresh(); room["98:da:20:07:79:f4"].refuse = 0; btMatchWanted = true; packJobs(); assert(btmStatus.v.find(":6:6") != std::string::npos);
+  auto setup = [&](const char *mac, bool list) { // settings like the owner's packs
+    auto &d = room[mac]; d.f.assign(300, 0); d.info.assign(300, 0); uint8_t *b = d.f.data(); b[0] = 0x55; b[1] = 0xAA; b[2] = 0xEB; b[3] = 0x90; b[4] = 1; memcpy(d.info.data(), b, 4); d.info[4] = 3;
+    const int at[] = {6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62, 66, 70, 74, 78, 82, 86, 90, 94, 98, 102, 106, 110, 114, 118, 122, 126, 130, 134, 138};
+    const int va[] = {3350, 2500, 2900, 3650, 3400, 3, 3445, 2510, 3450, 3350, 2490, 200000, 30, 60, 200000, 300, 60, 60, 2000, 700, 600, 700, 600, -100, 0, 800, 700, 16, 1, 1, 1, 330000, 1500, 3450};
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) put(b, at[i], uint32_t(va[i]));
+    if (list) memset(d.info.data() + 150, 0xFF, 32); d.info[266] = 10; d.info[267] = 60; };
+  for (int i = 0; i < 6; i++) { snprintf(m, 18, "98:da:20:07:79:%02x", 0xf0 + i); setup(m, i != 4); }
+  auto many = [&](uint8_t a, const char *s_, const char *w_) { fresh(); bsB = new bmsw::JkBatch; assert(bsB->parse(s_, false) && bsB->parse(w_, true)); bsAddr = a; bsSt = BS_WAIT; wrote = conns = 0; uint32_t t1 = T; packJobs(); assert(!bsB); printf("pack %d: state %d, %s  (%d writes, %d links, %u ms)\n", a, int(bsSt), bsText.c_str(), wrote, conns, T - t1); return bsText.v; };
+  const char *S1 = "4:2800,2:2900,3:3200,1:3400,0:3600,18:3500,16:3480,30:-15,36:20,39:80,8:150000";
+  assert(many(1, S1, "6:0,3:1") == "4:1,2:1,3:1,1:1,0:1,18:1,16:1,30:1,36:1,39:1,8:1,s6:1,s3:1" && bsSt == BS_DONE && wroteTo == "98:da:20:07:79:f0");
+  { auto &j = shared.packs[1].js; assert(j.valid && j.info && fabs(j.v[bmsw::P_RCV] - 3.5f) < 1e-4 && fabs(j.v[bmsw::P_RCV_H] - 2) < 1e-4 && shared.packs[1].setStamp); char x[300]; bmsw::jkExtText(j, x, 300); puts(x); }
+  S[0] = 80; // RS485 shows the corrected SoC too
+  assert(many(1, S1, "6:0,3:1") != "" && wrote == 1); // the same again: only the SoC is written
+  many(2, S1, "6:0"); assert(bsSt == BS_DONE); many(4, S1, "6:0"); assert(bsSt == BS_DONE && bsB == nullptr); // modules that answer one write type / split FFE1
+  assert(many(5, "18:3500,20:40", "3:1") == "18:4,20:1,s3:4"); // no list of registers: only what every JK has
+  room["98:da:20:07:79:f2"].deaf = 0x0C; assert(many(3, "8:150000,9:150000", "") == "8:2,9:1" && bsSt == BS_DONE); // one value not taken
+  strcpy(btMap[3].mac, "98:da:20:07:79:f1"); many(3, "8:100000", ""); assert(bsSt == BS_OTHER && wrote == 0); // wrong pack: nothing written
+  room["98:da:20:07:79:f0"].refuse = 99; many(1, "8:100000", ""); assert(bsSt == BS_NOBT && wrote == 0); room["98:da:20:07:79:f0"].refuse = 0;
+  room["98:da:20:07:79:f0"].mute = 1 << 30; many(1, "8:100000", ""); assert(bsSt == BS_SILENT && wrote == 0);
   puts("bt_flow OK");
 }
 '''
 Path('/tmp/bt_body.inc').write_text(body, encoding='utf-8')
-src = H + glob + 'static void pwSet(uint32_t id, uint8_t a, const String &what, uint8_t st) { (void)a; for (auto &e : pwLog) if (e.id == id) { e.st = st; if (what.length()) e.what = what; } }\n' + serial + MAIN
+src = H + glob + 'static void pwSet(uint32_t id, uint8_t a, const String &what, uint8_t st) { (void)a; for (auto &e : pwLog) if (e.id == id) { e.st = st; if (what.length()) e.what = what; } }\n' + bsend + serial + MAIN
 Path('/tmp/bt_flow.cpp').write_text(src.replace('"../include/', f'"{R}/include/'), encoding='utf-8')
 subprocess.run(['g++', '-std=c++17', '-fsanitize=address,undefined', '-g', '-o', '/tmp/bt_flow', '/tmp/bt_flow.cpp'], check=True)
 subprocess.run(['/tmp/bt_flow'], check=True)

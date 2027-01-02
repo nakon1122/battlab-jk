@@ -6,6 +6,7 @@
 #include "improv_serial.h"
 #include "bt_match.h"
 #include <algorithm>
+#include <new>
 #include "bms_daly.h"
 #include <mbedtls/sha256.h>
 #include <Update.h>
@@ -38,14 +39,14 @@
 #define BATTLAB_FULL 1
 #endif
 #if defined(BATTLAB_ES3C40)
-#define BATTLAB_FW "2.10.3-es3c40"
+#define BATTLAB_FW "2.13.0-es3c40"
 #define BATTLAB_BOARD "es3c40"
 #define BATTLAB_LED_PIN 42
 #elif defined(BATTLAB_CYD35)
 #define BATTLAB_FW "2.10.1-cyd35"
 #define BATTLAB_BOARD "cyd35"
 #else
-#define BATTLAB_FW "2.10.3-s3"
+#define BATTLAB_FW "2.13.0-s3"
 #endif
 #ifdef BATTLAB_ES3C40
 #define RS485_RX_DEF 44 // UART header on the ES3C40 (RXD/TXD/5V/GND)
@@ -97,7 +98,7 @@ struct Shared {
   bool writeWithResponse=false;
   String lastRxHex, gatt, probe = "idle", lastRxChar, probeLog;
   bmsw::JkSettings jk;      // last JK settings frame (0x01)
-  uint32_t jkStamp = 0;
+  uint32_t jkStamp = 0, jkInfoStamp = 0;
   uint8_t family = 0;       // 0 unknown, 1 JK, 2 ANT, 3 JBD, 4 DALY
   String lastWrite;         // result of the last BMS write, for the UI
   bool probeLogFrozen = false;
@@ -182,6 +183,14 @@ static PwEntry pwLog[6];
 static uint32_t pwSeq = 0;
 static void pwSet(uint32_t id, uint8_t a, const String &what, uint8_t st);
 #endif
+// Several settings at once (website: "save"). One at a time, owned by the task that writes it.
+enum BsState : uint8_t { BS_IDLE, BS_WAIT, BS_WRITE, BS_CHECK, BS_DONE, BS_NOBT, BS_OTHER, BS_SILENT };
+static bmsw::JkBatch *bsB = nullptr;
+static uint8_t bsAddr = 0xFF;
+static volatile uint8_t bsSt = BS_IDLE;
+static uint32_t bsAt = 0, bsId = 0;
+static String bsText;
+static void bsEnd(uint8_t st); // finish the batch: keep the result for the website, free the memory
 static volatile bool linkRs485 = false;
 // RS485 health: safe mode after crashes / hangs with RS485 on, counters for the website
 static volatile bool rsPaused = false;       // RS485 off for this boot after repeated restarts
@@ -480,6 +489,48 @@ const char *bmsWriteParam(int idx, float value, int addr) {
   }
   return queueCmd({false, uint8_t(idx), value, false}, addr >= 0 ? uint8_t(addr) : 0xFF);
 }
+static void bsEnd(uint8_t st) {
+  Guard g;
+  if (!bsB) return;
+  bsB->finish();
+  static char t[420];
+  bsB->text(t, sizeof t);
+  bsText = t;
+  int ok = bsB->count(bmsw::JkBatch::OK), n = bsB->n;
+  shared.lastWrite = (bsAddr < 16 ? String("Pack #") + bsAddr + ": " : String("")) +
+                     (st == BS_DONE ? String(ok) + " of " + n + " settings verified" : st == BS_NOBT ? String("no Bluetooth connection")
+                      : st == BS_OTHER ? String("refused: this Bluetooth is another pack") : String("BMS did not answer"));
+  delete bsB;
+  bsB = nullptr;
+  bsSt = st;
+  bsAt = millis();
+}
+static const char *bmsBatch(const char *s, const char *w, int addr, uint32_t id) {
+  auto *b = new (std::nothrow) bmsw::JkBatch;
+  if (!b) return "low memory, try again";
+  const char *e = nullptr;
+  if (!b->parse(s, false) || !b->parse(w, true) || !b->n) e = "bad list of settings";
+  Guard g;
+  if (e) {}
+  else if (bsB) e = "busy, try again";
+  else if (shared.family != 1) e = "settings: JK only";
+  else if (addr > 15) e = "pack address 0-15";
+#ifdef BATTLAB_FULL
+  else if (linkRs485 && shared.busMode == 1) {
+    if (addr < 0 || !btMap[addr].mac[0]) e = "pack has no Bluetooth match yet - run auto match";
+  }
+#endif
+  else if (!shared.linked) e = "BMS not connected";
+  else if (addr >= 0 && !linkRs485) e = "pack address needs RS485";
+  if (e) { delete b; return e; }
+  bsAddr = addr < 0 ? 0xFF : uint8_t(addr);
+  bsId = id;
+  bsAt = millis();
+  bsText = "";
+  bsSt = BS_WAIT;
+  bsB = b;
+  return nullptr;
+}
 const char *bmsSetSwitch(int which, bool on, int addr) {
   if (which < 0 || which >= bmsw::SW_COUNT) return "unknown switch";
   if (addr >= 0) {
@@ -663,6 +714,7 @@ void bleWorker(void *) {
       shared.model = asciiField(b + 6, 16);
       shared.hardware = asciiField(b + 22, 8);
       shared.software = asciiField(b + 30, 8);
+      if (shared.detected != "JK02_24S" && bmsw::parseJkInfo(b, shared.jk)) shared.jkInfoStamp = millis();
       gotInfo = true;
       Serial.printf("[BLE] device info: model=%s hw=%s sw=%s\n",
                     shared.model.c_str(), shared.hardware.c_str(),
@@ -691,11 +743,7 @@ void bleWorker(void *) {
         else shared.parameterAuth = jk::sameCode(c.parameterCode.c_str(), expectedParameter) ? "VERIFIED_READ_ONLY" : "WRONG_CODE";
       }
     } else if (b[4] == 1) {
-      bmsw::JkSettings js;
-      if (bmsw::parseJkSettings(b, js)) {
-        shared.jk = js;
-        shared.jkStamp = millis();
-      }
+      if (bmsw::parseJkSettings(b, shared.jk, shared.detected != "JK02_24S")) shared.jkStamp = millis();
     }
     if (b[4] == 1 && (c.protocol != "AUTO" || shared.detected.length())) {
       jk::Parameters p;
@@ -709,7 +757,7 @@ void bleWorker(void *) {
   // NimBLE callback only queues bytes; parsing is performed by this task.
   struct Chunk {
     uint16_t n;
-    uint8_t data[512];
+    uint8_t data[250]; // a longer notification takes two places (40 x 512 bytes was 10 KB more RAM)
   };
   static QueueHandle_t queue = xQueueCreate(40, sizeof(Chunk));
   static volatile uint32_t dropped = 0, notifyBytes = 0, notifyChunks = 0;
@@ -745,14 +793,15 @@ void bleWorker(void *) {
     if (n > 512)
       return;
     static Chunk q;
-    q.n = n;
-    memcpy(q.data, p, n);
     notifyBytes += n;
     notifyChunks++;
     lastRxLen = n < sizeof(lastRx) ? n : sizeof(lastRx);
     memcpy((void *)lastRx, p, lastRxLen);
-    if (xQueueSend(queue, &q, 0) != pdTRUE)
-      dropped++;
+    for (size_t at = 0; at < n; at += q.n) {
+      q.n = uint16_t(n - at < sizeof q.data ? n - at : sizeof q.data);
+      memcpy(q.data, p + at, q.n);
+      if (xQueueSend(queue, &q, 0) != pdTRUE) { dropped++; break; }
+    }
   };
 #ifdef BATTLAB_FULL
   // ---- RS485 bank: Bluetooth is used only to match packs and to change their settings ----
@@ -802,6 +851,7 @@ void bleWorker(void *) {
   // link is up and may answer only one of the two write types, so both are tried in turn until one works.
   auto pjTalk = [&](NimBLERemoteCharacteristic *w, jk::Parser &P, uint32_t ms, bool wantSettings, Talk &k) {
     k.serial[0] = 0;
+    k.js = bmsw::JkSettings();
     k.hv = k.hs = false;
     k.is32 = true;
     vTaskDelay(pdMS_TO_TICKS(900));
@@ -823,7 +873,7 @@ void bleWorker(void *) {
       if (xQueueReceive(queue, &ck, pdMS_TO_TICKS(50)) != pdTRUE) continue;
       P.feed(ck.data, ck.n, [&](const uint8_t *b) {
         if (!answered) { answered = true; asked = !(idx & 1); } // the last request was 0x96 when idx is even
-        if (b[4] == 3) serialOf(b, k.serial);
+        if (b[4] == 3) { serialOf(b, k.serial); bmsw::parseJkInfo(b, k.js); }
         else if (b[4] == 1) k.hs = bmsw::parseJkSettings(b, k.js) || k.hs;
         else if (b[4] == 2 && !k.hv) {
           k.is32 = jk::decode(b, true, k.s);
@@ -983,6 +1033,15 @@ void bleWorker(void *) {
     mark(d.mac, btm::MATCHED, a);
     setBtm("set:ok" + t);
   };
+  auto keepSettings = [&](uint8_t a, const bmsw::JkSettings &n) { // call with the Guard held
+    auto &pk = shared.packs[a];
+    bool had = pk.js.info && !n.info;
+    uint64_t can = pk.js.can;
+    float r[3] = {pk.js.v[bmsw::P_RCV_H], pk.js.v[bmsw::P_RFV_H], pk.js.v[bmsw::P_REBULK]};
+    pk.js = n;
+    pk.setStamp = millis();
+    if (had) { pk.js.info = true; pk.js.can = can; pk.js.v[bmsw::P_RCV_H] = r[0]; pk.js.v[bmsw::P_RFV_H] = r[1]; pk.js.v[bmsw::P_REBULK] = r[2]; }
+  };
   auto runJob = [&](const PackJob &j) {
     BtLink L;
     {
@@ -1005,12 +1064,11 @@ void bleWorker(void *) {
     std::array<uint8_t, 20> f;
     if (j.isSwitch) f = bmsw::jkWriteFrame(bmsw::JK_SW_REG[j.idx], j.on ? 1 : 0);
     else {
-      const auto &p = bmsw::JK_PARAMS[j.idx];
       if (hb) {
         const char *e = bmsw::checkJkValue(talk.js, j.idx, j.value);
         if (e) { client->disconnect(); pwSet(j.id, j.a, String("refused: ") + e, 3); return; }
       }
-      f = bmsw::jkWriteFrame(is32 ? p.reg32 : p.reg24, bmsw::jkRaw(j.idx, j.value));
+      f = bmsw::jkWriteParam(j.idx, bmsw::jkRaw(j.idx, j.value), is32);
     }
     w->writeValue(f.data(), f.size(), pjResp);
     pwSet(j.id, j.a, "", 1);
@@ -1018,17 +1076,78 @@ void bleWorker(void *) {
     xQueueReset(queue);
     P.reset();
     pjSend(w, 0x96);
-    bmsw::JkSettings after;
+    bmsw::JkSettings after = talk.js;
     bool ha = pjWait(P, 1, 6000, pjBuf) && bmsw::parseJkSettings(pjBuf, after);
     bool same = false;
-    if (ha) same = j.isSwitch ? after.sw[j.idx] == j.on : std::fabs(after.v[j.idx] - j.value) <= bmsw::JK_PARAMS[j.idx].step / 2 + 1e-4f;
+    if (ha) same = j.isSwitch ? after.sw[j.idx] == j.on : bmsw::jkSame(j.idx, after.v[j.idx], j.value);
     client->disconnect();
     {
       Guard g;
-      if (ha) { shared.packs[j.a].js = after; shared.packs[j.a].setStamp = millis(); }
+      if (ha) keepSettings(j.a, after);
       shared.lastWrite = String("Pack #") + j.a + (same ? ": verified" : ha ? ": BMS kept the old value" : ": no answer after writing");
     }
     pwSet(j.id, j.a, "", same ? 2 : 3);
+  };
+  // Several settings for one pack in one Bluetooth link: check who it is, write, read everything back.
+  auto runBatch = [&]() {
+    bmsw::JkBatch &B = *bsB;
+    uint8_t a = bsAddr;
+    BtLink L;
+    { Guard g; L = btMap[a]; }
+    NimBLERemoteCharacteristic *w = nullptr;
+    if (!L.mac[0] || (!pjConnect(L.mac, L.type, w) && !pjConnect(L.mac, L.type, w))) { bsEnd(BS_NOBT); return; }
+    jk::Parser P;
+    pjTalk(w, P, 14000, true, talk);
+    if (!talk.hv || !talk.hs) { client->disconnect(); bsEnd(BS_SILENT); return; } // never write blind
+    talk.js.is32 = talk.is32;
+    bool other;
+    {
+      Guard g;
+      auto p = packAt(a);
+      other = p.s && btm::score(p, talk.s) >= btm::NEVER;
+      const auto &k = shared.packs[a].js;
+      if (!talk.js.info && k.info) { talk.js.info = true; talk.js.can = k.can; for (int i : {bmsw::P_RCV_H, bmsw::P_RFV_H, bmsw::P_REBULK}) talk.js.v[i] = k.v[i]; }
+    }
+    if (other) { client->disconnect(); bsEnd(BS_OTHER); return; }
+    for (int k = 0; k < 2 && talk.is32 && !talk.js.info && client->isConnected(); k++) { // which settings does this BMS have?
+      xQueueReset(queue);
+      P.reset();
+      pjSend(w, 0x97);
+      if (pjWait(P, 3, 3000, pjBuf)) { bmsw::parseJkInfo(pjBuf, talk.js); break; }
+    }
+    bsSt = BS_WRITE;
+    B.sim = talk.js;
+    while (client->isConnected()) {
+      auto *x = B.next();
+      if (!x) break;
+      auto f = x->isSwitch ? bmsw::jkWriteSwitch(x->idx, x->raw != 0) : bmsw::jkWriteParam(x->idx, x->raw, talk.is32);
+      w->writeValue(f.data(), f.size(), pjResp);
+      vTaskDelay(pdMS_TO_TICKS(200));
+      xQueueReset(queue);
+    }
+    bsSt = BS_CHECK;
+    bmsw::JkSettings now = talk.js;
+    bool have = false;
+    for (int k = 0; k < 3 && B.count(bmsw::JkBatch::SENT) + B.count(bmsw::JkBatch::KEPT); k++) {
+      vTaskDelay(pdMS_TO_TICKS(600));
+      if (!client->isConnected()) { if (!pjConnect(L.mac, L.type, w)) break; vTaskDelay(pdMS_TO_TICKS(900)); }
+      xQueueReset(queue);
+      P.reset();
+      pjSend(w, 0x96);
+      if (pjWait(P, 1, 5000, pjBuf) && bmsw::parseJkSettings(pjBuf, now, talk.is32)) { have = true; B.compare(now, 1); }
+      if (B.needs(3)) {
+        pjSend(w, 0x97);
+        if (pjWait(P, 3, 4000, pjBuf) && bmsw::parseJkInfo(pjBuf, now)) B.compare(now, 3);
+      }
+      if (B.needs(2)) {
+        jk::Sample x;
+        pjSend(w, 0x96); // the cell frame may have gone by while waiting for the others
+        if (pjWait(P, 2, 5000, pjBuf) && jk::decode(pjBuf, talk.is32, x)) B.compare(now, 2, x.soc);
+      }
+    }
+    client->disconnect();
+    if (have) { Guard g; keepSettings(a, now); }
+    bsEnd(BS_DONE);
   };
   auto packJobs = [&]() {
     if (btClearWanted) {
@@ -1051,6 +1170,9 @@ void bleWorker(void *) {
       if (pjN) { j = pjQ[0]; memmove(pjQ, pjQ + 1, sizeof(PackJob) * (pjN - 1)); pjN--; have = true; }
     }
     if (have) runJob(j);
+    bool mine;
+    { Guard g; mine = bsB && shared.busMode == 1; }
+    if (mine) runBatch();
   };
 #endif
   for (;;) {
@@ -1067,6 +1189,7 @@ void bleWorker(void *) {
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
     }
+    if (bsB && millis() - bsAt > 120000) bsEnd(BS_SILENT); // the BMS went away
     if (bleTxApplyWanted) {
       bleTxApplyWanted = false;
       applyBleTxPower();
@@ -1519,6 +1642,44 @@ void bleWorker(void *) {
           Guard g;
           shared.family = fam;
         }
+        if (bsB && !linkRs485) { // batch of settings, one step per round
+          static uint32_t bsNext = 0, asked = 0;
+          static uint8_t tries = 0;
+          if (millis() - bsAt > 120000 || fam != 1 || !ch) bsEnd(BS_SILENT);
+          else if (bsSt == BS_WAIT) {
+            Guard g;
+            if (shared.jk.valid && millis() - shared.jkStamp < 600000) {
+              bsB->sim = shared.jk;
+              bsSt = BS_WRITE;
+              bsNext = millis();
+              tries = 0;
+              asked = 0;
+            } else if (int32_t(millis() - bsNext) > 0) { readWanted = true; bsNext = millis() + 4000; }
+          } else if (bsSt == BS_WRITE && int32_t(millis() - bsNext) >= 0) {
+            auto *x = bsB->next();
+            if (x) {
+              auto f = x->isSwitch ? bmsw::jkWriteSwitch(x->idx, x->raw != 0) : bmsw::jkWriteParam(x->idx, x->raw, bsB->sim.is32);
+              ch->writeValue(f.data(), f.size(), withResp);
+              bsNext = millis() + 250;
+            } else { bsSt = BS_CHECK; bsNext = millis() + 600; }
+          } else if (bsSt == BS_CHECK) {
+            if (asked) {
+              Guard g;
+              if (int32_t(shared.jkStamp - asked) > 0) bsB->compare(shared.jk, 1);
+              if (int32_t(shared.jkInfoStamp - asked) > 0) bsB->compare(shared.jk, 3);
+              if (int32_t(shared.stamp - asked) > 1500) bsB->compare(shared.jk, 2, shared.sample.soc);
+            }
+            bool left = bsB->count(bmsw::JkBatch::SENT) + bsB->count(bmsw::JkBatch::KEPT);
+            if (!left || (int32_t(millis() - bsNext) >= 0 && tries >= 3)) bsEnd(BS_DONE);
+            else if (int32_t(millis() - bsNext) >= 0) { // ask for everything again
+              tries++;
+              asked = millis() | 1;
+              if (bsB->needs(3)) { auto q = jk::request(0x97); ch->writeValue(q.data(), q.size(), withResp); delay(400); }
+              { Guard g; readWanted = true; }
+              bsNext = millis() + 5000;
+            }
+          }
+        }
         BmsCmd cmd;
         bool haveCmd = false;
         {
@@ -1546,7 +1707,7 @@ void bleWorker(void *) {
                        (cmd.on ? " ON" : " OFF");
             } else {
               const auto &p = bmsw::JK_PARAMS[cmd.idx];
-              f = bmsw::jkWriteFrame(is32 ? p.reg32 : p.reg24, bmsw::jkRaw(cmd.idx, cmd.value));
+              f = bmsw::jkWriteParam(cmd.idx, bmsw::jkRaw(cmd.idx, cmd.value), is32);
               result = String(p.name) + " = " + String(cmd.value, int(p.decimals)) + " " + p.unit;
             }
             ok = ch->writeValue(f.data(), f.size(), withResp);
@@ -2259,6 +2420,10 @@ static String runCloudCmd(const String &c, JsonObjectConst a, bool &ok) {
     if (const char *e = bmsWriteParam(a["index"].as<int>(), a["value"].as<float>(), a["a"] | -1)) { ok = false; return e; }
     return "sent to BMS";
   }
+  if (c == "bms_set") { // {"s":"15:3450,16:3500","w":"5:1","a":3,"id":7}: raw values, see JK_PARAMS
+    if (const char *e = bmsBatch(a["s"] | "", a["w"] | "", a["a"] | -1, a["id"] | 0)) { ok = false; return e; }
+    return "writing to BMS";
+  }
   if (c == "bms_switch") {
     if (!a["which"].is<int>() || !a["on"].is<bool>()) { ok = false; return "which and on required"; }
     if (const char *e = bmsSetSwitch(a["which"].as<int>(), a["on"].as<bool>(), a["a"] | -1)) { ok = false; return e; }
@@ -2447,6 +2612,7 @@ static void runOta(WiFiClientSecure &tls) {
   otaBusy = false;
 }
 
+static String netDiag; // upload trouble since the start, shown to the owner of the account
 static void cloudTask(void *) {
   WiFiClientSecure tls;
   // Full Mozilla root store, looked up by issuer: works whichever CA the
@@ -2466,7 +2632,8 @@ static void cloudTask(void *) {
   size_t DOC = 10240; // grows with the RS485 bank (see below)
 #endif
   uint32_t nextAt = 0;
-  bool fast = false;
+  bool fast = false, tlsHeld = false;
+  uint32_t nLow = 0, nFail = 0, nReopen = 0, nKick = 0, kickAt = 0; // why uploads stopped, for the website
   auto setStatus = [](const String &s) { Guard g; cloudStatus = s; };
   auto ram = []() {
     return String((unsigned)(ESP.getFreeHeap() / 1024)) + "/" +
@@ -2488,6 +2655,20 @@ static void cloudTask(void *) {
     if (!strlen(CLOUD_URL)) { setStatus("not set up"); continue; }
     if (!staSsid.length()) { setStatus("no home Wi-Fi"); continue; }
     if (WiFi.status() != WL_CONNECTED) { setStatus("Wi-Fi connecting"); continue; }
+    { // nothing got through for 2.5 minutes although Wi-Fi looks fine: join the router again instead of waiting for a restart
+      uint32_t t = millis();
+      if (!kickAt || int32_t(cloudOkAt - kickAt) > 0) kickAt = t | 1;
+      else if (t - kickAt > 150000 && !otaBusy && !bleOtaBusy) {
+        kickAt = t | 1;
+        nKick++;
+        http.end();
+        tls.stop();
+        tlsHeld = false;
+        WiFi.reconnect();
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        continue;
+      }
+    }
     if (otaWanted && cloudAcks.empty()) { runOta(tls); nextAt = 0; continue; }
     if (nextAt && int32_t(millis() - nextAt) < 0) continue;
     bool live, paired;
@@ -2511,6 +2692,7 @@ static void cloudTask(void *) {
       DOC = luxNow ? 9216 : 6144;
 #endif
       DOC += 2560; // other-brand dongle settings + up to 2 inverters
+      DOC += 700 + size_t(shared.bankN) * 180; // the settings after the first 15, result of the last batch
       DynamicJsonDocument body(DOC);
       body["p_token"] = devToken;
       body["p_pair"] = pairCode;
@@ -2599,6 +2781,7 @@ static void cloudTask(void *) {
       c["ip"] = WiFi.localIP().toString();
       c["wrssi"] = WiFi.RSSI();
       if (cloudNote.length()) c["note"] = cloudNote;
+      c["set2"] = 1; // takes "bms_set"
       Guard g;
       d["fw"] = BATTLAB_FW;
       d["state"] = shared.state;
@@ -2608,6 +2791,9 @@ static void cloudTask(void *) {
       d["up"] = millis() / 1000;
       d["rst"] = resetReasonText;
       d["boots"] = bootCount;
+      if (netDiag.length()) d["net"] = netDiag;
+      if (bsSt && (bsB || millis() - bsAt < 900000)) // "id|pack|state|age|index:result,..."
+        c["bs"] = String(bsId) + "|" + int(bsAddr) + "|" + int(bsSt) + "|" + (millis() - bsAt) / 1000 + "|" + bsText;
 #ifdef BATTLAB_FULL
       if (linkRs485) {
         auto rd = d.createNestedObject("rd");
@@ -2676,6 +2862,7 @@ static void cloudTask(void *) {
         for (int i = 0; i < bmsw::JK_PARAM_COUNT; i++) v.add(shared.jk.v[i]);
         auto sw = jo.createNestedArray("sw");
         for (int i = 0; i < bmsw::SW_COUNT; i++) sw.add(shared.jk.sw[i]);
+        if (shared.jk.ext && !linkRs485) { char x[260]; bmsw::jkExtText(shared.jk, x, sizeof x); jo["x"] = String(x); }
       }
       {
         float ei, eo;
@@ -2758,6 +2945,9 @@ static void cloudTask(void *) {
               for (int i = 0; i < bmsw::JK_PARAM_COUNT; i++) v.add(serialized(String(pk.js.v[i], 3)));
               auto sw = jo.createNestedArray("sw");
               for (int i = 0; i < bmsw::SW_COUNT; i++) sw.add(pk.js.sw[i]);
+              char x[260];
+              bmsw::jkExtText(pk.js, x, sizeof x);
+              jo["x"] = String(x);
             }
           }
         }
@@ -2768,7 +2958,15 @@ static void cloudTask(void *) {
     }
     // Screen pauses its sprite drawing while the TLS session is open.
     if (!gfxHold(3000)) { nextAt = millis() + 2000; continue; }
-    if (ESP.getMaxAllocHeap() < 20000) {
+    // A new TLS session needs about 20 KB in one piece; an open one needs little. Waiting for memory while holding
+    // the old session never ended (only the 10-minute watchdog did), so give that memory back first.
+    bool open = tls.connected();
+    if (ESP.getMaxAllocHeap() < (open ? 6000u : 20000u)) {
+      if (open || tlsHeld) { http.end(); tls.stop(); tlsHeld = open = false; nReopen++; vTaskDelay(pdMS_TO_TICKS(150)); }
+    }
+    if (ESP.getMaxAllocHeap() < (open ? 6000u : 20000u)) {
+      nLow++;
+      netDiag = String("low:") + nLow + " fail:" + nFail + " reopen:" + nReopen + " wifi:" + nKick + " last:" + ram();
       gfxRelease();
       setStatus(String("low RAM ") + ram() + " - retry");
       Serial.printf("[CLOUD] low RAM free %u block %u\n", (unsigned)ESP.getFreeHeap(),
@@ -2793,10 +2991,13 @@ static void cloudTask(void *) {
 #if defined(BATTLAB_DISPLAY) && !defined(BATTLAB_ES3C40)
     tls.stop(); // free the TLS buffers before the screen draws again
 #else
+    tlsHeld = code >= 0;
     if (code < 0) tls.stop();
 #endif
     gfxRelease();
     if (code != 200) {
+      nFail++;
+      netDiag = String("low:") + nLow + " fail:" + nFail + " reopen:" + nReopen + " wifi:" + nKick + " last:" + code + "/" + e + " " + ram();
       Guard g;
       if (code < 0) {
         cloudStatus = e ? String("TLS: ") + why : String("no connection (") + code + ")";
@@ -3319,9 +3520,9 @@ static void rs485Task(void *) {
       jk::Sample s;
       if (jk::decode(b, true, s) || jk::decode(b, false, s)) { pk.s = s; pk.stamp = millis(); rs485Recompute(); }
     } else if (b[4] == 1) {
-      bmsw::JkSettings js;
-      if (bmsw::parseJkSettings(b, js)) { pk.js = js; pk.setStamp = millis(); rs485Recompute(); }
+      if (bmsw::parseJkSettings(b, pk.js)) { pk.setStamp = millis(); rs485Recompute(); }
     } else if (b[4] == 3) {
+      bmsw::parseJkInfo(b, pk.js);
       pk.model = asciiField(b + 6, 16);
       serialOf(b, pk.serial);
       {
@@ -3472,6 +3673,36 @@ static void rs485Task(void *) {
       Guard g;
       if (cmdN) { cmd = cmdQ[0]; cmdAddr = cmdAddrQ[0]; memmove(cmdQ, cmdQ + 1, sizeof(BmsCmd) * (cmdN - 1)); memmove(cmdAddrQ, cmdAddrQ + 1, cmdN - 1); cmdN--; haveCmd = true; }
       if (readWanted) { readWanted = false; memset(lastSet, 0, sizeof lastSet); memset(lastInfo, 0, sizeof lastInfo); }
+    }
+    if (bsB) { // batch of settings over the cable: one write per slot
+      static uint8_t tries = 0;
+      static uint32_t asked = 0;
+      uint8_t to = bsAddr <= 15 ? bsAddr : linkCfg.addr;
+      auto &pk = shared.packs[to];
+      if (proto != 1 || millis() - bsAt > 120000) { bsEnd(BS_SILENT); continue; }
+      if (bsSt == BS_WAIT) {
+        Guard g;
+        if (pk.js.valid && t - pk.setStamp < 600000) { bsB->sim = pk.js; bsSt = BS_WRITE; tries = 0; asked = 0; }
+        else lastSet[to] = 0;
+      }
+      if (bsSt == BS_WRITE) {
+        auto *x = bsB->next(true);
+        if (x) {
+          int kb = jk485::pbWrite(f, to, 0x1000 + (x->isSwitch ? bmsw::JK_SW_OFFSET[x->idx] : bmsw::JK_PARAMS[x->idx].offset) - 6, uint32_t(x->raw));
+          send(f, kb);
+          nextTx = t + 400;
+          continue;
+        }
+        bsSt = BS_CHECK;
+      }
+      if (bsSt == BS_CHECK) {
+        bool fresh;
+        { Guard g; fresh = asked && int32_t(pk.setStamp - asked) > 0; if (fresh) bsB->compare(pk.js, 1); }
+        bool left = bsB->count(bmsw::JkBatch::SENT) + bsB->count(bmsw::JkBatch::KEPT);
+        int32_t since = asked ? int32_t(t - asked) : 1 << 30;
+        if (!left || (tries >= 3 && since > 6000)) { bsEnd(BS_DONE); continue; }
+        if (since > 6000 || (fresh && since > 1500 && tries < 3)) { tries++; asked = t | 1; lastSet[to] = 0; } // read them back
+      }
     }
     // super-admin: force-clear the BMS power-on time (JK-PB Modbus, RunTime 0x12BC + ODDRunTime 0x1420)
     bool doReset;
